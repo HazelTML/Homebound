@@ -1173,7 +1173,7 @@ function renderRentTracker() {
                     <thead><tr class="text-slate-500 border-b border-slate-200">
                         <th class="p-2">Due Date</th><th class="p-2">Amount</th>
                         <th class="p-2">Status</th><th class="p-2 text-right">Actions</th>
-                    </tr></thead><tbody>${items.map(item => `<tr class="border-b border-slate-100">
+                    </tr></thead><tbody>${items.map(item => `<tr data-hb-payment-id="${escHtml(item.payment.id)}" class="border-b border-slate-100">
                         <td class="p-2 whitespace-nowrap">${escHtml(item.payment.dueDate)}</td>
                         <td class="p-2 whitespace-nowrap font-semibold">${escHtml(formatPeso(item.payment.amount))}</td>
                         <td class="p-2">${statusBadge(item.payment.status)}</td>
@@ -1181,7 +1181,7 @@ function renderRentTracker() {
                     </tr>`).join('')}</tbody></table></div>
             </td>
         </tr>` : '';
-        return `<tr class="hover:bg-slate-50 align-top">
+        return `<tr data-hb-tenant-id="${escHtml(tenant.id)}" class="hover:bg-slate-50 align-top">
             <td class="p-3"><strong class="block text-slate-900">${escHtml(tenant.tenant_name)}</strong>
                 <span class="block text-slate-500 my-1">${escHtml(tenant.tenant_phone || '')}</span>
                 ${tenancyBadge(tenant)}</td>
@@ -1656,7 +1656,7 @@ function renderAdminListings() {
         const availableBeds = beds.filter(b => b.status === 'Available').length;
         const hasAvailable = d.rooms.some(r => isRoomAvailable(r.status));
         return `
-        <article class="rounded-xl border border-slate-200 bg-white overflow-hidden shadow-sm">
+        <article data-hb-listing-id="${escHtml(d.id)}" class="rounded-xl border border-slate-200 bg-white overflow-hidden shadow-sm">
             <button type="button"
                 onclick="toggleOwnerListingDetails(${index})"
                 aria-expanded="${expanded}"
@@ -1687,7 +1687,7 @@ function renderAdminListings() {
                     </button>
                 </div>
                 <div class="space-y-2 border-t border-slate-100 pt-3">
-                    ${d.rooms.map(r => `<div class="rounded-lg bg-slate-50 border border-slate-200 p-3">
+                    ${d.rooms.map(r => `<div data-hb-room-name="${escHtml(r.name)}" class="rounded-lg bg-slate-50 border border-slate-200 p-3">
                         <div class="flex justify-between gap-2 mb-2"><strong class="text-xs">${escHtml(r.name)}</strong>
                             <span class="text-[11px] font-semibold text-brand-700">${displayBedSlots(r).filter(b=>b.status==='Available').length} / ${displayBedSlots(r).length} available</span></div>
                         <div class="flex gap-2 flex-wrap">${displayBedSlots(r).map(b => `<button type="button"
@@ -2815,6 +2815,223 @@ function homeboundAnalyticsMonths() {
     return {months,start,end,mode,valid:true};
 }
 
+// Jump from an analytics recommendation to its specific tenant, payment,
+// property/room or conversation. All targeting uses IDs from already-loaded owner data.
+async function openPrescriptiveTarget(tab, kind, id, roomName = '') {
+    if (currentPortal !== 'owner' || !['payments', 'listings', 'chats'].includes(tab)) return;
+    switchAdminTab(tab);
+    const highlight = element => {
+        if (!element) {
+            showToast('The related record is no longer available. Refresh this section to update the recommendation.', 'info');
+            return;
+        }
+        element.scrollIntoView({behavior:'smooth',block:'center',inline:'nearest'});
+        element.classList.add('ring-2','ring-emerald-500','bg-emerald-50');
+        setTimeout(() => element.classList.remove('ring-2','ring-emerald-500','bg-emerald-50'), 5500);
+    };
+    if (tab === 'payments' && ['tenant','payment'].includes(kind)) {
+        // Clear filters so even an ended tenancy or an overdue historical due is visible.
+        const statusFilter = document.getElementById('paymentStatusFilter');
+        const tenancyFilter = document.getElementById('tenancyStatusFilter');
+        if (statusFilter) statusFilter.value = 'all';
+        if (tenancyFilter) tenancyFilter.value = 'all';
+        if (ownerRentLoadInProgress) {
+            // Do not compete with a Supabase load started by switchAdminTab.
+            for (let i=0;i<20 && ownerRentLoadInProgress;i++)
+                await new Promise(resolve => setTimeout(resolve,100));
+        }
+        const payment = kind === 'payment' ? rentRecords.find(p => String(p.id) === String(id)) : null;
+        const tenantId = payment ? payment.tenancy_id : id;
+        if (!tenantRecords.some(t => String(t.id) === String(tenantId))) {
+            showToast('The affected tenant record could not be found. Try refreshing your rent data.', 'info');
+            return;
+        }
+        expandedTenantPaymentHistory.add(tenantId);
+        renderRentTracker();
+        const tenantRow = [...document.querySelectorAll('#adminPaymentsTable tr[data-hb-tenant-id]')]
+            .find(row => row.dataset.hbTenantId === String(tenantId));
+        const dueRow = payment ? [...document.querySelectorAll('#adminPaymentsTable tr[data-hb-payment-id]')]
+            .find(row => row.dataset.hbPaymentId === String(id)) : null;
+        highlight(dueRow || tenantRow);
+        return;
+    }
+    if (tab === 'listings' && ['listing','room'].includes(kind)) {
+        if (!getOwnerListings().some(d => String(d.id) === String(id))) {
+            showToast('The referenced property is no longer in My Properties.', 'info');
+            return;
+        }
+        expandedOwnerListingId = id;
+        renderAdminListings();
+        const listing = [...document.querySelectorAll('#adminListingsContainer [data-hb-listing-id]')]
+            .find(node => node.dataset.hbListingId === String(id));
+        const room = roomName && listing ? [...listing.querySelectorAll('[data-hb-room-name]')]
+            .find(node => node.dataset.hbRoomName === String(roomName)) : null;
+        highlight(room || listing);
+        return;
+    }
+    if (tab === 'chats' && kind === 'conversation') {
+        await loadOwnerInbox();
+        if (!ownerConversations.some(c => String(c.id) === String(id))) {
+            showToast('This conversation is no longer available in Messages.', 'info');
+            return;
+        }
+        await openOwnerConversation(id);
+        highlight(document.getElementById('ownerChatMessages'));
+        document.getElementById('ownerChatInput')?.focus({preventScroll:true});
+    }
+}
+
+// Prescriptive analytics uses only existing Homebound records. Never invent data,
+// automatically edit listings, or turn an estimate into a confirmed outcome.
+function renderPrescriptiveAnalytics(period, listings, chats, holds, payments, occupancySeries) {
+    const target = document.getElementById('analyticsPrescriptiveRecommendations');
+    if (!target) return;
+    if (!period.valid) {
+        target.innerHTML = '<p class="text-xs text-slate-600">Choose a valid month range to view recommendations.</p>';
+        return;
+    }
+
+    const inPeriod = date => {
+        const month = String(date || '').slice(0, 7);
+        return /^\d{4}-(0[1-9]|1[0-2])$/.test(month) && month >= period.start && month <= period.end;
+    };
+    const candidates = [];
+    const add = (priority, icon, title, evidence, action, outcome, tab, buttonLabel, targetKind, targetId, roomName = '') => {
+        candidates.push({priority, icon, title, evidence, action, outcome, tab, buttonLabel, targetKind, targetId, roomName});
+    };
+
+    // Prioritize outstanding obligations in the selected period; paid status is
+    // already computed by getPaymentViewRecords() using recorded due/paid dates.
+    const overdue = payments.filter(p => inPeriod(p.dueDate) && p.status === 'Overdue');
+    if (overdue.length) {
+        const amount = overdue.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+        const firstOverdue = [...overdue].sort((a,b) => String(a.dueDate).localeCompare(String(b.dueDate)))[0];
+        add(1, 'fa-file-invoice-dollar', 'Follow up on overdue rent',
+            `${overdue.length} overdue payment${overdue.length===1?'':'s'} totaling ${formatPeso(amount)} in the selected period.`,
+            'Review outstanding installments and contact affected tenants about payment arrangements.',
+            'Reduce overdue balances and improve collection follow-through.',
+            'payments', `Open ${firstOverdue.tenantName || 'affected tenant'}`, 'payment', firstOverdue.id);
+    }
+
+    // Historical occupancy comparison: four complete, non-null months are
+    // required. Monthly occupancy uses current bed capacity as an estimate.
+    const currentMonth = currentPhilippineDate().slice(0, 7);
+    const complete = period.months.map((m, i) => ({key:m.key, value:occupancySeries[i]}))
+        .filter(m => m.key < currentMonth && Number.isFinite(m.value));
+    if (complete.length >= 4) {
+        const latest = complete.slice(-2);
+        const previous = complete.slice(-4,-2);
+        const average = items => items.reduce((sum, item) => sum+item.value, 0)/items.length;
+        const recentAvg = average(latest), priorAvg = average(previous);
+        if (priorAvg - recentAvg >= 10) {
+            const reviewRooms = listings.flatMap(d => (d.rooms || []).map(room => ({
+                listing: d, room, free: displayBedSlots(room).filter(b => b.status === 'Available').length
+            }))).sort((a,b) => b.free - a.free);
+            const reviewRoom = reviewRooms[0];
+            if (reviewRoom) add(2, 'fa-chart-line', 'Investigate declining occupancy',
+                `Estimated average occupancy fell from ${priorAvg.toFixed(1)}% to ${recentAvg.toFixed(1)}% across the last two pairs of completed months. Start with ${reviewRoom.listing.title} / ${reviewRoom.room.name}, which currently has ${reviewRoom.free} available bed${reviewRoom.free===1?'':'s'}. This does not establish the cause of the decline.`,
+                'Inspect vacant bed listings, confirm upcoming move-outs, and review pricing and photos.',
+                'Improve bed utilization and reduce extended vacancy periods.',
+                'listings', `Open ${reviewRoom.room.name}`, 'room', reviewRoom.listing.id, reviewRoom.room.name);
+        }
+    }
+
+    // A fall in completed-month collections is a prompt to investigate, not
+    // proof of a specific cause. Exclude the current partial month.
+    const collectedMonths = period.months.filter(m => m.key < currentMonth);
+    if (collectedMonths.length >= 2) {
+        const prevKey = collectedMonths.at(-2).key;
+        const recentKey = collectedMonths.at(-1).key;
+        const receipts = key => payments.filter(p => p.paidAt && String(p.paidAt).startsWith(key));
+        const prevReceipts = receipts(prevKey), recentReceipts = receipts(recentKey);
+        const total = items => items.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+        const previousAmount = total(prevReceipts), recentAmount = total(recentReceipts);
+        if (prevReceipts.length >= 2 && recentReceipts.length >= 2 && previousAmount > 0 && recentAmount <= previousAmount * 0.8) {
+            const tenancyProperty = new Map(tenantRecords.map(t => [t.id, t.listing_id]));
+            const paidFor = (propertyId, rows) => rows.filter(p => tenancyProperty.get(p.tenantId) === propertyId)
+                .reduce((sum,p) => sum + (Number(p.amount) || 0), 0);
+            const biggestDrop = listings.map(listing => ({listing, difference:paidFor(listing.id,prevReceipts)-paidFor(listing.id,recentReceipts)}))
+                .sort((a,b) => b.difference-a.difference)[0];
+            if (biggestDrop && biggestDrop.difference > 0) add(2.5, 'fa-chart-column', 'Investigate lower rent collections',
+                `Recorded paid receipts changed from ${formatPeso(previousAmount)} in ${prevKey} to ${formatPeso(recentAmount)} in ${recentKey}. ${biggestDrop.listing.title} accounts for ${formatPeso(biggestDrop.difference)} of the recorded decrease.`,
+                'Check for overdue balances, changes in occupied beds, and any unrecorded payments.',
+                'Identify the cause of the decline and protect predictable cash flow.',
+                'listings', `Open ${biggestDrop.listing.title}`, 'listing', biggestDrop.listing.id);
+        }
+    }
+
+    // Conversation counts are an interest signal, not a confirmed sales funnel.
+    const periodChats = chats.filter(c => inPeriod(c.created_at || c.createdAt || c.updated_at || c.updatedAt));
+    const periodHolds = holds.filter(h => inPeriod(h.created_at || h.timestamp || h.visit_date || h.visitDate));
+    const interestGaps = listings.map(listing => {
+        const inquiries = periodChats.filter(c => (c.listing_id || c.listingId) === listing.id).length;
+        const visits = periodHolds.filter(h => (h.listing_id || h.dormId) === listing.id).length;
+        const bedsFree = (listing.rooms || []).reduce((sum, room) =>
+            sum + displayBedSlots(room).filter(b => b.status === 'Available').length, 0);
+        return {listing, inquiries, visits, bedsFree};
+    }).filter(r => r.inquiries >= 3 && r.visits * 2 < r.inquiries && r.bedsFree > 0)
+      .sort((a,b) => (b.inquiries-b.visits) - (a.inquiries-a.visits));
+    if (interestGaps.length) {
+        const {listing, inquiries, visits, bedsFree} = interestGaps[0];
+        const matchingChats = periodChats.filter(c => (c.listing_id || c.listingId) === listing.id && c.id)
+            .sort((a,b) => String(b.updated_at || b.updatedAt || '').localeCompare(String(a.updated_at || a.updatedAt || '')));
+        if (matchingChats.length) add(3, 'fa-comments', 'Turn property inquiries into viewings',
+            `${listing.title}: ${inquiries} inquiry conversation${inquiries===1?'':'s'}, ${visits} visitation request${visits===1?'':'s'} in the selected period; ${bedsFree} bed${bedsFree===1?'':'s'} currently available.`,
+            'Reply to outstanding inquiries, check listing clarity, and offer a suitable viewing time.',
+            'Encourage more qualified visits for available beds.',
+            'chats', `Open ${listing.title} conversation`, 'conversation', matchingChats[0].id);
+    }
+
+    // This is a current upcoming action, explicitly marked as a snapshot rather
+    // than falsely claiming it was measured as a historical trend.
+    const today = currentPhilippineDate();
+    const nextMonth = new Date(`${today}T00:00:00Z`);
+    nextMonth.setUTCDate(nextMonth.getUTCDate() + 30);
+    const cutoff = nextMonth.toISOString().slice(0,10);
+    const moveOuts = tenantRecords.filter(t => t.status === 'Active' &&
+        t.planned_end_date && t.planned_end_date >= today && t.planned_end_date <= cutoff);
+    if (moveOuts.length) {
+        const earliest = [...moveOuts].sort((a,b)=>a.planned_end_date.localeCompare(b.planned_end_date))[0];
+        add(4, 'fa-calendar-check', 'Prepare for expected move-outs',
+            `${moveOuts.length} active tenanc${moveOuts.length===1?'y has':'ies have'} a planned move-out within 30 days; the earliest is ${earliest.planned_end_date}. (Current schedule, not a confirmed vacancy.)`,
+            'Confirm plans with tenants and prepare accurate availability dates before advertising.',
+            'Reduce vacant days without promising an unconfirmed bed.',
+            'payments', `Open ${earliest.tenant_name || 'tenant'} record`, 'tenant', earliest.id);
+    }
+
+    // Show at most three specific recommendations to keep the owner's view calm.
+    const selected = candidates.sort((a,b) => a.priority-b.priority).slice(0,3);
+    if (!selected.length) {
+        const hasRecords = payments.some(p => inPeriod(p.dueDate) || inPeriod(p.paidAt)) ||
+            periodChats.length > 0 || periodHolds.length > 0 ||
+            tenantRecords.some(t => inPeriod(t.start_date) || inPeriod(t.end_date) ||
+                (t.start_date && t.start_date.slice(0,7) <= period.end &&
+                 (!t.end_date || t.end_date.slice(0,7) >= period.start)));
+        target.innerHTML = `<div class="xl:col-span-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+            <p class="text-sm font-semibold text-slate-800">${hasRecords ? 'No priority action flagged by the available records' : 'Not enough history for specific actions yet'}</p>
+            <p class="text-xs text-slate-600 mt-1">${hasRecords
+              ? 'Continue reviewing incoming payments, inquiries, and occupancy as new records are added.'
+              : 'Record rent payments, tenancies, and student inquiries to generate evidence-based suggestions.'}</p>
+        </div>`;
+        return;
+    }
+    target.innerHTML = selected.map((item, index) => `
+        <article class="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
+            <div class="flex items-center gap-2 text-emerald-700">
+                <i class="fa-solid ${item.icon}" aria-hidden="true"></i>
+                <span class="text-[11px] font-bold uppercase tracking-wide">Suggested action ${index+1}</span>
+            </div>
+            <h5 class="font-bold text-slate-900 text-sm">${escHtml(item.title)}</h5>
+            <p class="text-xs text-slate-600"><strong>Evidence:</strong> ${escHtml(item.evidence)}</p>
+            <p class="text-xs text-slate-700"><strong>Do next:</strong> ${escHtml(item.action)}</p>
+            <p class="text-xs text-slate-600"><strong>Desired outcome:</strong> ${escHtml(item.outcome)}</p>
+            <button type="button" onclick="openPrescriptiveTarget(${bedActionParams(item.tab,item.targetKind,item.targetId,item.roomName || '')})"
+                class="inline-flex items-center gap-2 rounded-lg border border-emerald-300 bg-white px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-700">
+                ${escHtml(item.buttonLabel)} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
+            </button>
+        </article>`).join('');
+}
+
 function renderAnalytics() {
     const container=document.getElementById('tabContentAnalytics');
     if(!container)return;
@@ -2832,6 +3049,7 @@ function renderAnalytics() {
     const holds=getOwnerHoldList();
     if(!period.valid){
         if(rows) rows.innerHTML='<tr><td colspan="6" class="p-4 text-amber-700">Select a valid month range (From must be before or equal to To).</td></tr>';
+        renderPrescriptiveAnalytics(period, listings, chats, holds, [], []);
         reportCharts.forEach(c=>c.destroy());reportCharts=[];
         return;
     }
@@ -2864,6 +3082,7 @@ function renderAnalytics() {
         }
         return totalBeds && tenantRecords.length ? Math.round(Math.min(100,occupiedDays/(totalBeds*days)*1000))/10 : null;
     });
+    renderPrescriptiveAnalytics(period, listings, chats, holds, payments, occupancySeries);
     if(rows)rows.innerHTML=listings.map(d=>`<tr class="border-b border-slate-100">
         <td class="p-2 font-semibold">${escHtml(d.title)}</td>
         <td class="p-2">${d.rooms.length}</td>
