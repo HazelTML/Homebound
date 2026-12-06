@@ -15,7 +15,7 @@ const sampleDormsData = [
         ownerName: "Capt. Rodrigo Santos",
         ownerPhone: "+63 917 555 0192",
         lastUpdated: "Updated 1 hr ago",
-        mainImage: "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?w=400&auto=format&fit=crop&q=60&ixlib=rb-4.1.0&ixid=NHwxMjA3fDA%3D",
+        mainImage: "https://images.unsplash.com/photo-1555854877-bab0e564b8d5?auto=format&fit=crop&w=800&q=80",
         rooms: [
             {
                 name: "Room 101 - Aircon Quad Bedspace",
@@ -55,7 +55,7 @@ const sampleDormsData = [
         ownerName: "Mrs. Elena Cruz",
         ownerPhone: "+63 918 222 4910",
         lastUpdated: "Updated 3 hrs ago",
-        mainImage: "https://images.unsplash.com/photo-1759898897021-9f706f5768dc?w=400&auto=format&fit=crop&q=60&ixlib=rb-4.1.0&ixid=NHwxMjA3fDA%3D",
+        mainImage: "https://images.unsplash.com/photo-1595526114035-0d45ed16cfbf?auto=format&fit=crop&w=800&q=80",
         rooms: [
             {
                 name: "Room 3A - Non-Aircon 6-Bed Room",
@@ -95,7 +95,7 @@ const sampleDormsData = [
         ownerName: "Engr. Marco Valdes",
         ownerPhone: "+63 920 888 1234",
         lastUpdated: "Updated 30 mins ago",
-        mainImage: "https://images.unsplash.com/photo-1773936850486-eadf8cf81872?w=400&auto=format&fit=crop&q=60&ixlib=rb-4.1.0&ixid=NHwxMjA3fDA%3D",
+        mainImage: "https://images.unsplash.com/photo-1522771739844-6a9f6d5f14af?auto=format&fit=crop&w=800&q=80",
         rooms: [
             {
                 name: "Unit 402 - Executive Deluxe Studio",
@@ -124,7 +124,7 @@ const sampleDormsData = [
         ownerName: "Dorm Management Corp.",
         ownerPhone: "+63 905 111 7788",
         lastUpdated: "Updated 5 hrs ago",
-        mainImage: "https://images.unsplash.com/photo-1554469384-e58fac16e23a?w=400&auto=format&fit=crop&q=60&ixlib=rb-4.1.0&ixid=NHwxMjA3fDA%3D",
+        mainImage: "https://images.unsplash.com/photo-1502672260266-1c1ef2d93688?auto=format&fit=crop&w=800&q=80",
         rooms: [
             {
                 name: "Room 205 - Twin Aircon Room",
@@ -181,7 +181,7 @@ const sampleDormsData = [
         ownerName: "Metro Residences Inc.",
         ownerPhone: "+63 928 999 0011",
         lastUpdated: "Updated 1 day ago",
-        mainImage: "https://images.unsplash.com/photo-1479839672679-a46483c0e7c8?w=400&auto=format&fit=crop&q=60&ixlib=rb-4.1.0&ixid=NHwxMjA3fDA%3D",
+        mainImage: "https://images.unsplash.com/photo-1505693416388-ac5ce068fe85?auto=format&fit=crop&w=800&q=80",
         rooms: [
             {
                 name: "Studio 12B - Semi Furnished",
@@ -196,6 +196,104 @@ const sampleDormsData = [
         ]
     }
 ];
+
+// ---------------------------------------------------------------------------
+// Expanded Baguio sample inventory (DEMO ONLY).
+// 4 existing budget brackets x 12 listings = 48 additional demo properties.
+// Coordinates and owner details are illustrative; these are NOT verified rentals.
+// Not inserted into Supabase: real listings continue to load from your database.
+// ---------------------------------------------------------------------------
+const demoBaguioAreas = [
+    ['Irisan', 16.4220, 120.5500],
+    ['Bakakeng Central', 16.3832, 120.5893],
+    ['Bakakeng North', 16.3980, 120.5781],
+    ['Camp 7', 16.3920, 120.6120],
+    ['Aurora Hill', 16.4220, 120.6070],
+    ['Trancoville', 16.4257, 120.6041],
+    ['Guisad', 16.4180, 120.5854],
+    ['Quezon Hill', 16.4130, 120.5790],
+    ['Magsaysay Avenue', 16.4227, 120.5966],
+    ['Bonifacio Street', 16.4120, 120.5987],
+    ['General Luna', 16.4117, 120.6050],
+    ['Legarda Road', 16.4030, 120.5868],
+    ['Kisad Road', 16.4050, 120.5876],
+    ['Engineers Hill', 16.4009, 120.6042],
+    ['Loakan', 16.3730, 120.6230],
+    ['Outlook Drive', 16.4108, 120.6178],
+    ['San Luis Village', 16.4010, 120.5589],
+    ['Military Cut-Off', 16.3922, 120.5980],
+    ['Pico', 16.4272, 120.5780],
+    ['Cabinet Hill', 16.4051, 120.6128]
+];
+const demoBudgetBands = [
+    {label:'Value', low:1800, high:2850},
+    {label:'Standard', low:3300, high:4700},
+    {label:'Comfort', low:5600, high:9200},
+    {label:'Premium', low:10800, high:15500}
+];
+const demoRoomKinds = [
+    {key:'bedspace', name:'Bedspace', propertyType:'Bedspace', capacity:4, amenities:['Wi-Fi','Personal Locker','Study Desk','Shared Bathroom']},
+    {key:'shared', name:'Twin Sharing Room', propertyType:'Dormitory', capacity:2, amenities:['Wi-Fi','Study Desk','Shared Bathroom','Laundry Area']},
+    {key:'private', name:'Private Solo Room', propertyType:'Dormitory', capacity:1, amenities:['Wi-Fi','Study Desk','Private Bathroom']},
+    {key:'studio', name:'Studio Apartment', propertyType:'Apartment', capacity:1, amenities:['Wi-Fi','Kitchen','Private Bathroom','Study Desk']}
+];
+const demoRoomImages = [
+    'https://images.unsplash.com/photo-1555854877-bab0e564b8d5?auto=format&fit=crop&w=900&q=75',
+    'https://images.unsplash.com/photo-1505693416388-ac5ce068fe85?auto=format&fit=crop&w=900&q=75',
+    'https://images.unsplash.com/photo-1522771739844-6a9f6d5f14af?auto=format&fit=crop&w=900&q=75',
+    'https://images.unsplash.com/photo-1595526114035-0d45ed16cfbf?auto=format&fit=crop&w=900&q=75',
+    'https://images.unsplash.com/photo-1502672260266-1c1ef2d93688?auto=format&fit=crop&w=900&q=75',
+    'https://images.unsplash.com/photo-1513694203232-719a280e022f?auto=format&fit=crop&w=900&q=75'
+];
+
+for (let budgetIndex = 0; budgetIndex < demoBudgetBands.length; budgetIndex++) {
+    const band = demoBudgetBands[budgetIndex];
+    for (let kindIndex = 0; kindIndex < demoRoomKinds.length; kindIndex++) {
+        const kind = demoRoomKinds[kindIndex];
+        for (let variant = 0; variant < 3; variant++) {
+            const number = budgetIndex * 12 + kindIndex * 3 + variant + 1;
+            const area = demoBaguioAreas[(number - 1) % demoBaguioAreas.length];
+            const price = band.low + kindIndex * 100 + variant * 140;
+            const secondPrice = Math.min(band.high, price + 400);
+            const photo = demoRoomImages[(number - 1) % demoRoomImages.length];
+            const secondPhoto = demoRoomImages[number % demoRoomImages.length];
+            const capacity = kind.capacity;
+            const makeRoom = (suffix, amount, image) => ({
+                name: `${kind.name} ${suffix}`,
+                roomType: kind.key,
+                price: amount,
+                capacity: `${capacity} ${capacity === 1 ? 'Bedspace' : 'Bedspaces'}`,
+                totalCapacity: capacity,
+                beds: Array.from({length: capacity}, (_, bedIndex) => ({
+                    id: `bed-${bedIndex + 1}`, status:'Available'
+                })),
+                status: `Available (${capacity} ${capacity === 1 ? 'bed' : 'beds'} left)`,
+                images:[image, secondPhoto].filter((imageUrl,index,array)=>array.indexOf(imageUrl)===index),
+                amenities: kind.amenities.slice(),
+                note:'Illustrative rental for testing budget filters and existing workflows.'
+            });
+            sampleDormsData.push({
+                id:`demo-baguio-${String(number).padStart(2,'0')}`,
+                title:`DEMO · ${band.label} ${kind.name} ${variant + 1} — ${area[0]}`,
+                type:kind.propertyType,
+                locationZone:`${area[0]}, Baguio City`,
+                distance:'Sample location within Baguio City',
+                priceRangeStr:`₱${price.toLocaleString('en-PH')} – ₱${secondPrice.toLocaleString('en-PH')} / mo`,
+                minPrice:price,
+                maxPrice:secondPrice,
+                // A small deterministic offset prevents all sample pins overlapping.
+                lat:Number((area[1] + (variant - 1) * .0011).toFixed(6)),
+                lng:Number((area[2] + (kindIndex - 1.5) * .0012).toFixed(6)),
+                ownerName:'Homebound Demo Manager',
+                ownerPhone:'0917 000 0000',
+                lastUpdated:'Demo listing',
+                mainImage:photo,
+                note:'Sample property for testing only. Not a real rental listing.',
+                rooms:[makeRoom('A',price,photo),makeRoom('B',secondPrice,secondPhoto)]
+            });
+        }
+    }
+}
 
 // Student Visitation & Hold Requests (Admin Monitoring Store)
 let visitationsList = [
@@ -261,4 +359,5 @@ let paymentRecords = [
         dueDate: "2026-10-10",
         status: "Pending"
     }
-]; 
+];
+

@@ -99,14 +99,10 @@ function queueStudentLocationSuggestions(value) {
     const input=document.getElementById('filterLocation');
     if(!input)return;
     hbStudentSearchPoint=null;
-    document.getElementById('studentSearchRadius')?.classList.add('hidden');
     hbQueuePlaceSearch(value,'studentLocationSuggestions',place=>{
         input.value=place.label;
         if(Number.isFinite(place.lat)&&Number.isFinite(place.lng)) {
             hbStudentSearchPoint={lat:place.lat,lng:place.lng};
-            const note=document.getElementById('studentSearchRadius');
-            note.textContent='Showing matching listings or properties within ~3 km (straight line).';
-            note.classList.remove('hidden');
             if(window.leafletMap?.setView)window.leafletMap.setView([place.lat,place.lng],14);
         }
         applyFilters();
