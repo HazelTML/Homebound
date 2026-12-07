@@ -1,3 +1,6 @@
+homeboundhsjn@gmail.com
+thisisatest
+
 Homebound — November 2026 revision package
 This package contains only the code files changed to implement the 20 revisions in the user's five-page review document. It continues the existing one-landlord / many-listings model. This is an upgrade to the existing Homebound project, not a replacement project.
 Replace / add the files

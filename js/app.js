@@ -1,3 +1,69 @@
+
+/* A consistent, site-native confirmation dialog (never the browser's 127.0.0.1 popup).
+   It supports confirmations even while another HOMEBOUND management modal is open.
+   All text is assigned with textContent to avoid interpreting user-entered names as HTML. */
+let hbConfirmActive = false;
+function homeboundConfirm({ title = 'Confirm action', message = '', confirmLabel = 'Continue', tone = 'danger' } = {}) {
+    const overlay = document.getElementById('hbConfirmOverlay');
+    const panel = document.getElementById('hbConfirmPanel');
+    if (!overlay || !panel) return Promise.resolve(false); // Never perform a destructive action without approval.
+    if (hbConfirmActive) return Promise.resolve(false);
+    hbConfirmActive = true;
+    const previousFocus = document.activeElement;
+    panel.dataset.tone = tone === 'danger' ? 'danger' : 'warning';
+    document.getElementById('hbConfirmTitle').textContent = title;
+    document.getElementById('hbConfirmMessage').textContent = message;
+    document.getElementById('hbConfirmProceed').textContent = confirmLabel;
+    document.getElementById('hbConfirmIcon').className =
+        `fa-solid ${tone === 'danger' ? 'fa-trash-can' : 'fa-circle-exclamation'}`;
+    const proceed = document.getElementById('hbConfirmProceed');
+    const cancel = document.getElementById('hbConfirmCancel');
+    const close = document.getElementById('hbConfirmClose');
+    overlay.hidden = false;
+    return new Promise(resolve => {
+        let finished = false;
+        const finish = approved => {
+            if (finished) return;
+            finished = true;
+            overlay.hidden = true;
+            hbConfirmActive = false;
+            proceed.removeEventListener('click', onProceed);
+            cancel.removeEventListener('click', onCancel);
+            close.removeEventListener('click', onCancel);
+            document.removeEventListener('keydown', onKeydown, true);
+            if (previousFocus?.isConnected && typeof previousFocus.focus === 'function') {
+                previousFocus.focus({preventScroll: true});
+            }
+            resolve(approved);
+        };
+        const onProceed = () => finish(true);
+        const onCancel = () => finish(false);
+        const onKeydown = event => {
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                finish(false);
+            } else if (event.key === 'Tab') {
+                // The three visible buttons make a small focus loop inside the dialog.
+                const order = [close, cancel, proceed];
+                const at = order.indexOf(document.activeElement);
+                if (event.shiftKey && at <= 0) {
+                    event.preventDefault();
+                    proceed.focus();
+                } else if (!event.shiftKey && at === order.length - 1) {
+                    event.preventDefault();
+                    close.focus();
+                }
+            }
+        };
+        proceed.addEventListener('click', onProceed);
+        cancel.addEventListener('click', onCancel);
+        close.addEventListener('click', onCancel);
+        document.addEventListener('keydown', onKeydown, true);
+        cancel.focus({preventScroll: true}); // Default focus is the safe action.
+    });
+}
+
 /* Homebound application: original UI functions retained and extended. */
 /* App state. Sample records are used only in demo mode. */
 let currentPortal = 'student';
@@ -12,12 +78,40 @@ let dormsData = JSON.parse(JSON.stringify(sampleDormsData));
 let activeOwner = null;
 let demoOwnerAuthenticated = false;
 let editingListingId = null;
-let expandedOwnerListingId = null; // Only one property inventory card is open at a time.
+let expandedOwnerListingId = null; // Selected property in the landlord room-management modal.
 let roomEditorSerial = 0;
 let studentChatListingId = null;
 let studentChatToken = null;
 let studentConversationId = null;
 let demoConversations = [];
+// Local preview has no Supabase chat storage: keep both sides' conversations on this browser.
+// Live chats remain in Supabase and are never copied into browser storage.
+const HB_DEMO_CHAT_HISTORY_KEY = 'homebound-preview-chat-history-v1';
+function restoreDemoConversations() {
+    if (HomeboundStore.configured) return;
+    try {
+        const saved = JSON.parse(localStorage.getItem(HB_DEMO_CHAT_HISTORY_KEY) || '[]');
+        if (Array.isArray(saved)) demoConversations = saved.filter(c =>
+            c && typeof c.id === 'string' && typeof c.listingId === 'string' && Array.isArray(c.messages));
+    } catch (err) { console.warn('Could not restore local preview messages:', err); }
+}
+function saveDemoConversations() {
+    if (HomeboundStore.configured) return;
+    try { localStorage.setItem(HB_DEMO_CHAT_HISTORY_KEY, JSON.stringify(demoConversations)); }
+    catch (err) { console.warn('Local preview messages could not be saved. Browser storage may be full:', err); }
+}
+// Both human chats and AI chats use the actual message time, shown in Philippine time.
+function hbChatTimestamp(value) {
+    if (!value) return 'Date/time unavailable';
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? 'Date/time unavailable' :
+        new Intl.DateTimeFormat('en-PH', { timeZone:'Asia/Manila', year:'numeric', month:'short', day:'numeric',
+            hour:'numeric', minute:'2-digit', hour12:true }).format(date);
+}
+function hbTimeElement(value, className='') {
+    const iso = value && !Number.isNaN(new Date(value).getTime()) ? new Date(value).toISOString() : '';
+    return `<time class="${className}"${iso ? ` datetime="${escHtml(iso)}"` : ''}>${escHtml(hbChatTimestamp(value))}</time>`;
+}
 let ownerConversations = [];
 let ownerConversationId = null;
 let ownerHolds = [];
@@ -37,6 +131,7 @@ let ownerRentLoadInProgress = false;
 let liveChatRefreshTimer = null;
 let ownerRefreshTimer = null;
 let aiContext = null;
+let aiChatRenderVersion = 0; // Each opening starts a fresh, unsaved AI conversation.
 let reportCharts = [];
 const imageTypes = ['image/jpeg', 'image/png', 'image/webp'];
 const FALLBACK_IMAGE = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22800%22 height=%22500%22 viewBox=%220 0 800 500%22%3E%3Crect width=%22800%22 height=%22500%22 fill=%22%23e2e8f0%22/%3E%3Cpath d=%22M280 305l85-95 72 77 46-44 95 101H280Z%22 fill=%22%2394a3b8%22/%3E%3Ccircle cx=%22390%22 cy=%22175%22 r=%2230%22 fill=%22%2394a3b8%22/%3E%3Ctext x=%22400%22 y=%22415%22 text-anchor=%22middle%22 fill=%22%23475569%22 font-size=%2224%22 font-family=%22sans-serif%22%3EPhoto not available%3C/text%3E%3C/svg%3E';
@@ -152,6 +247,7 @@ window.onload = async function() {
     restoreActiveHold();
     holdStatusTimer = setInterval(refreshActiveHold, 15000);
     window.addEventListener('focus', refreshActiveHold);
+    restoreDemoConversations();
     updateAIAssistant();
     refreshDashboardStats();
     const status = document.getElementById('connectionStatus');
@@ -775,6 +871,7 @@ async function submitHoldRequest(e) {
                 conv = { id:payload.conversationId, listingId:payload.dormId,
                     updatedAt:new Date().toISOString(), messages:[] };
                 demoConversations.unshift(conv);
+                saveDemoConversations();
             }
             visitationsList.unshift({ id: payload.id, ...payload, studentPhone: phone,
                 studentEmail: email, visitSlot: formatVisitTime(visitTime), status: 'Pending Approval' });
@@ -899,6 +996,7 @@ async function sendLiveChatMessage(messageOverride) {
             conversation.messages.push({ id: crypto.randomUUID(), sender: 'student', body: msg,
                 created_at: new Date().toISOString() });
             conversation.updatedAt = new Date().toISOString();
+            saveDemoConversations();
         }
         const chatKey = `homebound-chat-${studentChatListingId}`;
         let oldChat = {};
@@ -928,11 +1026,15 @@ function renderHomeboundChatBody(value) {
     if (imageSrc === FALLBACK_IMAGE) return `<span class="whitespace-pre-wrap">${escHtml(message)}</span>`;
     return `${caption ? `<p class="whitespace-pre-wrap mb-2">${escHtml(caption)}</p>` : ''}<a href="${escHtml(imageSrc)}" target="_blank" rel="noopener noreferrer" title="Open attached image"><img src="${escHtml(imageSrc)}" loading="lazy" alt="Photo shared by property owner" class="block max-w-full max-h-56 rounded-lg border border-slate-200 object-contain bg-white"></a>`;
 }
-function appendChatMessage(txt, sender, targetId = 'liveChatMessages') {
+function appendChatMessage(txt, sender, targetId = 'liveChatMessages', createdAt = null) {
     const box = document.getElementById(targetId);
+    if (!box) return;
     const mine = targetId === 'ownerChatMessages' ? sender === 'owner' : sender === 'student';
     box.insertAdjacentHTML('beforeend', `<div class="flex ${mine ? 'justify-end' : 'justify-start'}">
-      <div class="${mine ? 'bg-brand-600 text-white' : 'bg-white text-slate-800 border border-slate-200'} p-2.5 rounded-2xl max-w-[85%] shadow-sm break-words text-xs">${renderHomeboundChatBody(txt)}</div></div>`);
+      <div class="${mine ? 'bg-brand-600 text-white' : 'bg-white text-slate-800 border border-slate-200'} p-2.5 rounded-2xl max-w-[85%] shadow-sm break-words text-xs">
+        ${renderHomeboundChatBody(txt)}
+        ${hbTimeElement(createdAt, `block mt-1.5 text-[10px] text-right ${mine ? 'text-white/80' : 'text-slate-400'}`)}
+      </div></div>`);
     box.scrollTop = box.scrollHeight;
 }
 
@@ -941,6 +1043,8 @@ function toggleAIChat() {
     const opening=win.classList.contains('hidden');
     closeHomeboundToolPanels();
     if (opening) {
+        // Start with the preset prompts every time, for either portal.
+        updateAIAssistant(true);
         win.classList.remove('hidden');
         if (window.innerWidth < 960) closeLiveChat();
     }
@@ -961,34 +1065,37 @@ function sendCustomAIPrompt() {
     processAIResponse(text);
 }
 
-function appendAIMessage(txt, sender) {
+// AI conversations are intentionally temporary. Only the human-to-human
+// messages above are retained; AI prompts start fresh on every opening.
+function appendAIMessage(txt, sender, sentAt = new Date().toISOString(), portal = currentPortal) {
+    if (portal !== currentPortal) return;
     const body = document.getElementById('aiChatBody');
+    if (!body) return;
     const isUser = sender === 'user';
-
+    const message = isUser
+        ? `<span class="whitespace-pre-wrap">${escHtml(txt)}</span>`
+        : String(txt);
     if (isUser) {
-        body.innerHTML += `
-            <div class="flex justify-end">
-                <div class="bg-brand-600 text-white p-2.5 rounded-2xl rounded-tr-none max-w-[80%] shadow-sm">
-                    ${escHtml(txt)}
-                </div>
-            </div>
-        `;
+        body.insertAdjacentHTML('beforeend', `<div class="flex justify-end"><div class="bg-brand-600 text-white p-2.5 rounded-2xl rounded-tr-none max-w-[85%] shadow-sm break-words">
+          ${message}${hbTimeElement(sentAt,'block mt-1.5 text-[10px] text-white/80 text-right')}
+        </div></div>`);
     } else {
-        body.innerHTML += `
-            <div class="flex items-start space-x-2">
-                <div class="w-6 h-6 rounded-full bg-brand-100 text-brand-700 flex items-center justify-center font-bold text-[10px] shrink-0">AI</div>
-                <div class="bg-white p-3 rounded-2xl rounded-tl-none border border-slate-200 shadow-sm text-slate-700 space-y-2 max-w-[85%]">
-                    ${txt}
-                </div>
-            </div>
-        `;
+        body.insertAdjacentHTML('beforeend', `<div class="flex items-start space-x-2">
+          <div class="w-6 h-6 rounded-full bg-brand-100 text-brand-700 flex items-center justify-center font-bold text-[10px] shrink-0">AI</div>
+          <div class="bg-white p-3 rounded-2xl rounded-tl-none border border-slate-200 shadow-sm text-slate-700 space-y-2 max-w-[85%] break-words">
+            ${message}${hbTimeElement(sentAt,'block mt-1.5 text-[10px] text-slate-400 text-right')}
+          </div></div>`);
     }
     body.scrollTop = body.scrollHeight;
 }
 
 function processAIResponse(query) {
     const requestPortal = currentPortal;
+    const requestVersion = aiChatRenderVersion;
     setTimeout(() => {
+        // Do not insert an old reply into a freshly reopened chat.
+        if (requestPortal !== currentPortal || requestVersion !== aiChatRenderVersion ||
+            document.getElementById('aiAssistantWindow')?.classList.contains('hidden')) return;
         if (requestPortal === 'owner') {
             const mine = getOwnerListings();
             const rooms = mine.flatMap(d => d.rooms);
@@ -1005,7 +1112,7 @@ function processAIResponse(query) {
             }
             if (/occup|vacan|avail|listing|room/.test(q)) actions.push(`${available.length} of ${rooms.length} rooms are marked available. Check statuses regularly and add clear photos for vacant rooms.`);
             if (!actions.length) actions.push(`You manage ${mine.length} listings. Review availability, respond to ${waiting} conversations, and check the Analytics tab for property-specific recommendations.`);
-            appendAIMessage(`<strong class="block mb-1">Landlord management suggestions</strong><p>${escHtml(actions.join(' '))}</p>`, 'ai');
+            appendAIMessage(`<strong class="block mb-1">Landlord management suggestions</strong><p>${escHtml(actions.join(' '))}</p>`, 'ai', new Date().toISOString(), requestPortal);
             return;
         }
         const q = query.toLowerCase();
@@ -1025,12 +1132,12 @@ function processAIResponse(query) {
             if (zoned.length) matching = zoned;
         }
         matching.sort((a,b) => a.minPrice-b.minPrice);
-        if (!matching.length) { appendAIMessage('<p>No currently available listings match those criteria. Try another budget or location.</p>', 'ai'); return; }
+        if (!matching.length) { appendAIMessage('<p>No currently available listings match those criteria. Try another budget or location.</p>', 'ai', new Date().toISOString(), requestPortal); return; }
         const options = matching.slice(0,3).map(d => `<div class="p-2 border border-slate-200 rounded-lg bg-white">
           <strong class="block">${escHtml(d.title)}</strong><span class="block text-brand-700 font-semibold">${escHtml(d.priceRangeStr)}</span>
           <span class="block text-slate-500">${escHtml(d.locationZone)}</span>
           <button onclick="openBedspaceViewer('${validListingId(d.id) ? d.id : ''}')" class="mt-1 text-brand-700 font-bold underline">Inspect rooms</button></div>`).join('');
-        appendAIMessage(`<p class="mb-2">Here are ${matching.length > 3 ? 'three of the' : ''} matching available properties:</p>${options}`, 'ai');
+        appendAIMessage(`<p class="mb-2">Here are ${matching.length > 3 ? 'three of the' : ''} matching available properties:</p>${options}`, 'ai', new Date().toISOString(), requestPortal);
     }, 350);
 }
 
@@ -1241,6 +1348,9 @@ function updateTenantRoomRate() {
         : '<option value="">No vacant beds</option>';
 }
 function openTenantAssignmentModal(holdIndex = null, preferredListingId = null) {
+    // Starting a new assignment resets any return path from a previous session.
+    hbOwnerManagementReturn = null;
+    syncOwnerManagementBackButtons();
     if (HomeboundStore.configured && !activeOwner) {
         showToast('Sign in as an approved landlord to assign a tenant.', 'error'); return;
     }
@@ -1330,6 +1440,7 @@ function syncDemoRentPayments() {
 async function submitTenantAssignment(event) {
     event.preventDefault();
     const form=document.getElementById('tenantAssignmentForm');
+    homeboundRequireFormEmails();
     if (!form.reportValidity()) return;
     const id=document.getElementById('tenantListing').value;
     const roomName=document.getElementById('tenantRoom').value;
@@ -1419,7 +1530,7 @@ async function submitTenantAssignment(event) {
 async function endTenantAssignment(tenancyId) {
     const tenant=tenantRecords.find(t=>t.id===tenancyId);
     if (!tenant || tenant.status!=='Active') return;
-    if (!window.confirm(`End ${tenant.tenant_name}'s tenancy in ${tenant.room_name}? This frees the room or bedspace and retains historical payment records.`)) return;
+    if (!await homeboundConfirm({title: 'End tenancy?', message: `End ${tenant.tenant_name}'s tenancy in ${tenant.room_name}? This frees the room or bedspace and retains historical payment records.`, confirmLabel: 'End tenancy'})) return;
     try {
         if (HomeboundStore.configured) {
             const changed=await HomeboundStore.endTenancy(tenancyId);
@@ -1460,6 +1571,7 @@ async function loadOwnerRentData() {
 
 
 function switchAdminTab(tabName) {
+    if (expandedOwnerListingId !== null) closeOwnerRoomDetailsModal();
     const names = ['Overview','Visitations','Reservations','Payments','Listings','Chats','Analytics','Announcements'];
     const title = tabName.charAt(0).toUpperCase() + tabName.slice(1);
     if (!names.includes(title)) return;
@@ -1474,7 +1586,16 @@ function switchAdminTab(tabName) {
     document.getElementById(`tabContent${title}`)?.classList.remove('hidden');
     document.getElementById('hbOwnerWorkspaceContent')?.classList.toggle('hidden', tabName === 'overview');
     if (tabName === 'overview') renderOwnerOverviewDetails();
-    if (tabName === 'listings') renderAdminListings();
+    if (tabName === 'listings') {
+        renderAdminListings();
+        // Keep My Properties title and first card row below the sticky site header
+        // when returning here from another dashboard tab or a scrolled page.
+        requestAnimationFrame(() => {
+            document.getElementById('tabContentListings')?.scrollIntoView({
+                block: 'start', behavior: 'instant'
+            });
+        });
+    }
     if (tabName === 'chats') loadOwnerInbox();
     if (tabName === 'visitations') loadOwnerHolds();
     if (tabName === 'payments' && HomeboundStore.configured && activeOwner) {
@@ -1499,18 +1620,20 @@ function renderAdminTables() {
     table.innerHTML = holds.length ? holds.map((v, i) => {
         const status = v.status || 'Pending Approval';
         const isPending = status === 'Pending Approval';
-        return `<tr class="hover:bg-slate-50 transition">
+        return `<tr data-hb-hold-id="${escHtml(v.id || '')}" class="hover:bg-slate-50 transition">
           <td class="p-3"><strong class="block text-slate-900">${escHtml(v.studentName || v.student_name)}</strong>
             <span class="text-[10px] text-slate-500">${escHtml(v.studentEmail || v.student_email)}</span></td>
           <td class="p-3"><span class="font-semibold block">${escHtml(v.dormTitle || lookupPropertyName(v.listing_id))}</span>
             <span class="text-brand-700">${escHtml(v.roomName || v.room_name)}</span></td>
           <td class="p-3 whitespace-nowrap">${escHtml(v.visitDate || v.visit_date)}<br>${escHtml(v.visitSlot || formatVisitTime(v.visit_time || v.visitTime))}</td>
           <td class="p-3">${escHtml(v.studentPhone || v.student_phone)}</td>
-          <td class="p-3 font-semibold">${escHtml(status)}</td>
-          <td class="p-3 text-right">${isPending ? `<button onclick="updateVisitStatus(${i}, 'Confirmed Visit')" class="bg-brand-600 text-white px-2 py-1 rounded text-[10px] font-bold">Approve</button>
-            <button onclick="updateVisitStatus(${i}, 'Declined')" class="bg-slate-200 text-slate-700 px-2 py-1 rounded text-[10px] font-bold">Decline</button>`
+            <td class="p-3 font-semibold">${escHtml(status)}</td>
+          <td class="p-3 text-right">${isPending ? `<div class="inline-flex items-center justify-end gap-2 whitespace-nowrap">
+                <button type="button" onclick="updateVisitStatus(${i}, 'Confirmed Visit')" class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-600 text-white hover:bg-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:ring-offset-2 transition" title="Approve visitation request" aria-label="Approve visitation request for ${escHtml(v.studentName || v.student_name || 'student')}"><i class="fa-solid fa-check" aria-hidden="true"></i></button>
+                <button type="button" onclick="updateVisitStatus(${i}, 'Declined')" class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 focus:outline-none focus:ring-2 focus:ring-rose-500 focus:ring-offset-2 transition" title="Decline visitation request" aria-label="Decline visitation request for ${escHtml(v.studentName || v.student_name || 'student')}"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+                </div>`
             : status === 'Confirmed Visit' ? `<div class="inline-flex items-center justify-end gap-2 whitespace-nowrap">
-                <button type="button" onclick="markVisitationCompleted(${i})" class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-600 text-white hover:bg-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:ring-offset-2 transition" title="Mark Visited — release this visitation time slot" aria-label="Mark Visited"><i class="fa-solid fa-check-double" aria-hidden="true"></i></button>
+                <button type="button" onclick="markVisitationCompleted(${i})" class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-600 text-white hover:bg-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:ring-offset-2 transition" title="Mark Visited — release this visitation time slot" aria-label="Mark Visited"><i class="fa-solid fa-calendar-check" aria-hidden="true"></i></button>
                 <button type="button" onclick="openTenantAssignmentModal(${i})" class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 transition" title="Assign Tenant / Rent" aria-label="Assign Tenant / Rent"><i class="fa-solid fa-user-plus" aria-hidden="true"></i></button>
                 </div>`
             : status === 'Visited' ? '<span class="text-slate-600 text-[10px]">Visit completed</span>'
@@ -1549,6 +1672,7 @@ async function updateVisitStatus(idx, newStatus) {
                     body:`Homebound update: Your visitation request for ${hold.roomName || hold.room_name} has been ${newStatus === 'Confirmed Visit' ? 'APPROVED' : 'DECLINED'} by the owner.`,
                     created_at:new Date().toISOString()});
                 conv.updatedAt=new Date().toISOString();
+                saveDemoConversations();
             }
             renderAdminTables();
             pollStudentInbox();
@@ -1581,6 +1705,8 @@ async function markVisitationCompleted(index) {
                 conv.messages.push({id:crypto.randomUUID(), sender:'system',
                     body:`Homebound update: Your visit for ${hold.roomName || hold.room_name} is marked completed.`,
                     created_at:new Date().toISOString()});
+                conv.updatedAt=new Date().toISOString();
+                saveDemoConversations();
             }
             renderAdminTables();
         }
@@ -1596,7 +1722,7 @@ async function togglePaymentStatus(idx) {
     if (!item) return;
     const shouldMarkPaid = item.status !== 'Paid';
     const action = shouldMarkPaid ? 'mark this month as paid' : 'change this month back to unpaid';
-    if (!window.confirm(`Confirm you want to ${action} for ${item.tenantName}, due ${item.dueDate}?`)) return;
+    if (!await homeboundConfirm({title: 'Update payment status?', message: `Confirm you want to ${action} for ${item.tenantName}, due ${item.dueDate}?`, confirmLabel: shouldMarkPaid ? 'Mark as paid' : 'Mark as unpaid', tone: 'warning'})) return;
     try {
         if (HomeboundStore.configured) {
             const ok = await HomeboundStore.setRentPaid(item.id, shouldMarkPaid);
@@ -1623,12 +1749,315 @@ function sendSMSPaymentReminder(tenant, phone, amount, due) {
     showToast(`SMS preview (not sent) for ${phone}: "${smsMessage}"`, 'info');
 }
 
-function toggleOwnerListingDetails(dormIndex) {
+/* Owner My Properties: room-management preview, modeled on the student room viewer.
+   This is a SEPARATE dialog: the student preview remains untouched. */
+let hbOwnerRoomModalRoomIndex = 0;
+let hbOwnerRoomModalFocusReturn = null;
+// Only set for forms opened by the My Properties room-management popup.
+// It remembers the exact property and selected room so Back restores context.
+let hbOwnerManagementReturn = null;
+// Restores the same property and room after opening the owner date calendar.
+let hbOwnerCalendarReturn = null;
+
+function hbCalBackToRoomManagement() {
+    const previous = hbOwnerCalendarReturn;
+    if (!previous) return;
+    closeModal('hbCalendarOwnerModal');
+    const listingIndex = dormsData.findIndex(d => String(d.id) === String(previous.listingId));
+    if (listingIndex < 0 || (HomeboundStore.configured &&
+        String(dormsData[listingIndex].ownerId) !== String(activeOwner?.id))) {
+        showToast('This property is no longer available.', 'error');
+        return;
+    }
+    openOwnerRoomDetailsModal(listingIndex);
+    const rooms = dormsData[listingIndex].rooms || [];
+    const matched = rooms.findIndex(r => r.name === previous.roomName);
+    hbOwnerRoomModalRoomIndex = matched >= 0 ? matched :
+        Math.max(0, Math.min(previous.roomIndex, rooms.length - 1));
+    renderOwnerRoomDetailsModal();
+    const scroller = document.getElementById('hbOwnerRoomModalScroller');
+    if (scroller) scroller.scrollTop = previous.scrollTop || 0;
+}
+
+
+function syncOwnerManagementBackButtons() {
+    const dialogs = [
+        {modal: 'modalTenantAssignment', exitLabel: 'Close assignment form'},
+        {modal: 'modalListingEditor', exitLabel: 'Close editor'}
+    ];
+    dialogs.forEach(({modal, exitLabel}) => {
+        const dialog = document.getElementById(modal);
+        if (!dialog) return;
+        const exit = dialog.querySelector(`button[aria-label="${exitLabel}"]`);
+        if (!exit) return;
+        let back = dialog.querySelector('[data-hb-owner-back]');
+        if (!back) {
+            // Back belongs beside the header's X/Exit icon, never beside Cancel.
+            const actions = document.createElement('div');
+            actions.className = 'flex items-center gap-3 shrink-0';
+            exit.before(actions);
+            back = document.createElement('button');
+            back.type = 'button';
+            back.dataset.hbOwnerBack = modal;
+            back.className = exit.className; // Exactly match the existing exit icon styling.
+            back.setAttribute('aria-label', 'Back to room management');
+            back.title = 'Back to room management';
+            back.innerHTML = '<i class="fa-solid fa-arrow-left" aria-hidden="true"></i>';
+            back.addEventListener('click', () => backToOwnerRoomManagement(modal));
+            actions.append(back, exit);
+        }
+        const isReturning = hbOwnerManagementReturn?.modal === modal;
+        back.hidden = !isReturning;
+        back.style.display = isReturning ? '' : 'none';
+    });
+}
+
+function backToOwnerRoomManagement(modalId) {
+    const previous = hbOwnerManagementReturn;
+    if (!previous || previous.modal !== modalId) return;
+    // Back is navigation only: do not save tenant or listing-editor changes.
+    closeModal(modalId);
+    const index = dormsData.findIndex(d => String(d.id) === String(previous.listingId));
+    if (index < 0 || (HomeboundStore.configured && dormsData[index].ownerId !== activeOwner?.id)) {
+        showToast('This property is no longer available.', 'error');
+        return;
+    }
+    openOwnerRoomDetailsModal(index);
+    const rooms = dormsData[index].rooms || [];
+    const matchingRoom = rooms.findIndex(room => room.name === previous.roomName);
+    hbOwnerRoomModalRoomIndex = matchingRoom >= 0 ? matchingRoom :
+        Math.max(0, Math.min(previous.roomIndex, rooms.length - 1));
+    renderOwnerRoomDetailsModal();
+    const scroller = document.getElementById('hbOwnerRoomModalScroller');
+    if (scroller) scroller.scrollTop = previous.scrollTop;
+    const card = [...document.querySelectorAll('[data-hb-listing-id]')]
+        .find(el => el.dataset.hbListingId === String(previous.listingId));
+    const trigger = card?.querySelector('.hb-owner-card-details-icon');
+    if (trigger) hbOwnerRoomModalFocusReturn = trigger;
+}
+
+function ensureOwnerRoomDetailsModal() {
+    let modal = document.getElementById('hbOwnerRoomDetailsModal');
+    if (modal) return modal;
+    modal = document.createElement('div');
+    modal.id = 'hbOwnerRoomDetailsModal';
+    modal.className = 'hb-owner-room-modal';
+    modal.hidden = true;
+    modal.innerHTML = `
+        <div class="hb-owner-room-modal-backdrop" data-owner-room-close></div>
+        <section class="hb-owner-room-dialog" role="dialog" aria-modal="true"
+                 aria-labelledby="hbOwnerRoomModalTitle" tabindex="-1">
+            <header class="hb-owner-room-modal-header">
+                <div class="hb-owner-room-heading">
+                    <h2 id="hbOwnerRoomModalTitle"></h2>
+                    <p id="hbOwnerRoomModalSubtitle"></p>
+                </div>
+                <button type="button" class="hb-owner-room-close" data-owner-room-close
+                        aria-label="Close room details"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+            </header>
+            <div class="hb-owner-room-modal-scroller" id="hbOwnerRoomModalScroller">
+                <div id="hbOwnerRoomModalContents"></div>
+            </div>
+            <footer id="hbOwnerRoomModalFooter" class="hb-owner-room-modal-footer"></footer>
+        </section>`;
+    document.body.appendChild(modal);
+    modal.addEventListener('click', event => {
+        if (event.target.closest('[data-owner-room-close]')) closeOwnerRoomDetailsModal();
+    });
+    document.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || modal.hidden) return;
+        event.preventDefault();
+        closeOwnerRoomDetailsModal();
+    });
+    return modal;
+}
+
+function openOwnerRoomDetailsModal(dormIndex) {
     const listing = dormsData[dormIndex];
+    if (!listing || (HomeboundStore.configured && listing.ownerId !== activeOwner?.id)) return;
+    const modal = ensureOwnerRoomDetailsModal();
+    hbOwnerRoomModalFocusReturn = document.activeElement;
+    expandedOwnerListingId = listing.id;
+    hbOwnerRoomModalRoomIndex = 0;
+    renderOwnerRoomDetailsModal();
+    modal.hidden = false;
+    document.body.classList.add('hb-owner-room-modal-open');
+    modal.querySelector('.hb-owner-room-dialog')?.focus();
+}
+
+// Existing entry point retained for any legacy calls elsewhere in the project.
+function toggleOwnerListingDetails(dormIndex) {
+    openOwnerRoomDetailsModal(dormIndex);
+}
+
+function closeOwnerRoomDetailsModal() {
+    const modal = document.getElementById('hbOwnerRoomDetailsModal');
+    if (modal) modal.hidden = true;
+    document.body.classList.remove('hb-owner-room-modal-open');
+    expandedOwnerListingId = null;
+    if (hbOwnerRoomModalFocusReturn?.isConnected &&
+        typeof hbOwnerRoomModalFocusReturn.focus === 'function') {
+        hbOwnerRoomModalFocusReturn.focus({preventScroll:true});
+    }
+    hbOwnerRoomModalFocusReturn = null;
+}
+
+function selectOwnerRoomModalRoom(index) {
+    const listing = getOwnerListings().find(d => d.id === expandedOwnerListingId);
+    if (!listing || !Number.isInteger(index) || index < 0 || index >= listing.rooms.length) return;
+    hbOwnerRoomModalRoomIndex = index;
+    renderOwnerRoomDetailsModal();
+    const scroller = document.getElementById('hbOwnerRoomModalScroller');
+    if (scroller) scroller.scrollTop = 0;
+}
+
+function renderOwnerRoomDetailsModal() {
+    const modal = document.getElementById('hbOwnerRoomDetailsModal');
+    if (!modal || !expandedOwnerListingId) return;
+    const listing = getOwnerListings().find(d => d.id === expandedOwnerListingId);
+    if (!listing) { closeOwnerRoomDetailsModal(); return; }
+    const scroller = document.getElementById('hbOwnerRoomModalScroller');
+    const previousScrollTop = scroller?.scrollTop || 0;
+    const listingIndex = dormsData.findIndex(d => d.id === listing.id);
+    const allBeds = listing.rooms.flatMap(room => displayBedSlots(room));
+    const occupiedCount = allBeds.filter(bed => bed.status === 'Occupied').length;
+    const availableCount = allBeds.filter(bed => bed.status === 'Available').length;
+    const availability = listing.rooms.some(room => isRoomAvailable(room.status));
+    const roomCount = listing.rooms.length;
+
+    modal.querySelector('#hbOwnerRoomModalTitle').textContent = listing.title || 'Property details';
+    modal.querySelector('#hbOwnerRoomModalSubtitle').textContent = [
+        listing.locationZone, listing.ownerName ? `Owner: ${listing.ownerName}` : '',
+        listing.ownerPhone ? `Contact: ${listing.ownerPhone}` : ''
+    ].filter(Boolean).join('  ·  ');
+
+    hbOwnerRoomModalRoomIndex = Math.max(0, Math.min(hbOwnerRoomModalRoomIndex, roomCount - 1));
+    const room = listing.rooms[hbOwnerRoomModalRoomIndex];
+    const slots = room ? displayBedSlots(room) : [];
+    const free = slots.filter(b => b.status === 'Available').length;
+
+    const selector = listing.rooms.map((item, i) => {
+        const itemBeds = displayBedSlots(item);
+        const itemFree = itemBeds.filter(b => b.status === 'Available').length;
+        return `<button type="button" onclick="selectOwnerRoomModalRoom(${i})"
+            class="hb-owner-room-tab ${i === hbOwnerRoomModalRoomIndex ? 'is-selected' : ''}"
+            aria-current="${i === hbOwnerRoomModalRoomIndex ? 'true' : 'false'}">
+            <span>${escHtml(item.name)}</span>
+            <small>${itemFree} / ${itemBeds.length} beds available</small>
+        </button>`;
+    }).join('');
+
+    const beds = room ? `<section class="hb-owner-room-beds" aria-label="Manage ${escHtml(room.name)}">
+        <div class="hb-owner-room-management-heading">
+            <div><span class="hb-owner-room-eyebrow">Selected room</span><h3>${escHtml(room.name)}</h3></div>
+            <span class="hb-owner-room-availability-count">${free} / ${slots.length} beds available</span>
+        </div>
+        <div class="hb-owner-room-section-title"><h4>Manage Bed Availability</h4></div>
+        <p>Change vacant bed availability below. Occupied and reserved beds remain protected.</p>
+        <div class="hb-owner-room-beds-grid">${slots.length ? slots.map(bed => {
+            const locked = bed.status === 'Occupied' || Boolean(bed.reservedFor);
+            const label = bed.reservedFor ? `Reserved ${bed.reservedFor}` : bed.status;
+            const style = bed.status === 'Occupied' ? 'is-occupied' : bed.reservedFor ? 'is-reserved' :
+                bed.status === 'Available' ? 'is-available' : 'is-unavailable';
+            return `<button type="button" class="hb-owner-room-bed ${style}"
+                ${locked ? 'disabled title="Occupied or reserved bed"' : ''}
+                onclick="toggleBedAvailability(${bedActionParams(listing.id, room.name, bed.id)})"
+                aria-pressed="${bed.status === 'Unavailable'}">
+                ${escHtml(bed.id.replace('bed-', 'Bed '))}: ${escHtml(label)}</button>`;
+        }).join('') : '<span>No bed slots have been configured.</span>'}</div>
+        <div class="hb-owner-room-calendar-section">
+            <div class="hb-owner-room-calendar-section-heading">DATE SCHEDULING</div>
+            <button type="button" class="hb-owner-room-calendar-button"
+                onclick="openOwnerRoomModalCalendar()"
+                aria-label="Open availability calendar to view, block or reopen dates for this room">
+                <span class="hb-owner-room-calendar-icon"><i class="fa-regular fa-calendar-days" aria-hidden="true"></i></span>
+                <span class="hb-owner-room-calendar-copy">
+                    <strong>Open availability calendar</strong>
+                    <small>View, block or reopen dates for each bed</small>
+                </span>
+                <i class="fa-solid fa-arrow-right hb-owner-room-calendar-arrow" aria-hidden="true"></i>
+            </button>
+        </div>
+    </section>` : '';
+
+    modal.querySelector('#hbOwnerRoomModalContents').innerHTML = `
+        <div class="hb-owner-room-property-overview">
+            <div><span class="hb-owner-room-eyebrow">Property availability</span>
+                <strong>${availableCount} / ${allBeds.length} beds available · ${occupiedCount} occupied</strong>
+                <small>${roomCount} ${roomCount === 1 ? 'room' : 'rooms'} · ${escHtml(listing.priceRangeStr || '')}</small></div>
+            <button type="button" class="hb-owner-room-property-availability ${availability ? 'is-available' : 'is-full'}"
+                onclick="toggleDormAvailability(${listingIndex})">${availability ? 'Available' : 'Full / Occupied'}</button>
+        </div>
+        <div class="hb-owner-room-picker-label">Choose a room to manage</div>
+        <nav class="hb-owner-room-selector" aria-label="Property rooms">${selector || '<p>No rooms added to this property.</p>'}</nav>
+        ${beds}`;
+
+    modal.querySelector('#hbOwnerRoomModalFooter').innerHTML = `
+        <span class="hb-owner-room-footer-label">Landlord management</span>
+        <div class="hb-owner-room-actions">
+            <button type="button" class="hb-owner-room-btn is-neutral" data-owner-room-close>Close</button>
+            <button type="button" class="hb-owner-room-btn is-assign" onclick="ownerRoomModalAction('assign')">
+                <i class="fa-solid fa-user-plus" aria-hidden="true"></i> Assign Tenant</button>
+            <button type="button" class="hb-owner-room-btn is-edit" onclick="ownerRoomModalAction('edit')">
+                <i class="fa-solid fa-pen" aria-hidden="true"></i> Edit Property & Rooms</button>
+            <button type="button" class="hb-owner-room-btn is-delete" onclick="ownerRoomModalAction('delete')">
+                <i class="fa-solid fa-trash-can" aria-hidden="true"></i> Delete</button>
+        </div>`;
+    if (scroller) scroller.scrollTop = previousScrollTop;
+}
+
+function openOwnerRoomModalCalendar() {
+    const listing = getOwnerListings().find(d => d.id === expandedOwnerListingId);
+    const room = listing?.rooms[hbOwnerRoomModalRoomIndex];
+    if (!listing || !room) return;
+    hbOwnerCalendarReturn = {
+        listingId: listing.id, roomName: room.name,
+        roomIndex: hbOwnerRoomModalRoomIndex,
+        scrollTop: document.getElementById('hbOwnerRoomModalScroller')?.scrollTop || 0
+    };
+    closeOwnerRoomDetailsModal();
+    if (typeof hbCalOpenOwner === 'function') hbCalOpenOwner(listing.id, room.name);
+    else {
+        hbOwnerCalendarReturn = null;
+        showToast('Availability calendar could not be opened.', 'error');
+    }
+}
+
+function ownerRoomModalAction(action) {
+    const listing = getOwnerListings().find(d => d.id === expandedOwnerListingId);
     if (!listing) return;
-    // An accordion: opening a listing collapses the previously open listing.
-    expandedOwnerListingId = expandedOwnerListingId === listing.id ? null : listing.id;
-    renderAdminListings();
+    const preferredRoom = listing.rooms[hbOwnerRoomModalRoomIndex]?.name;
+    const listingId = listing.id;
+    if (action === 'delete') {
+        // deleteListing asks for confirmation before closing the management popup.
+        void deleteListing(listingId);
+        return;
+    }
+    const returnContext = {
+        modal: action === 'assign' ? 'modalTenantAssignment' : 'modalListingEditor',
+        listingId,
+        roomName: preferredRoom,
+        roomIndex: hbOwnerRoomModalRoomIndex,
+        scrollTop: document.getElementById('hbOwnerRoomModalScroller')?.scrollTop || 0
+    };
+    closeOwnerRoomDetailsModal();
+    if (action === 'assign') {
+        openTenantAssignmentModal(null, listingId);
+        const roomSelect = document.getElementById('tenantRoom');
+        if (roomSelect && preferredRoom && Array.from(roomSelect.options).some(o => o.value === preferredRoom)) {
+            roomSelect.value = preferredRoom;
+            updateTenantRoomRate();
+        }
+        if (!document.getElementById('modalTenantAssignment')?.classList.contains('hidden')) {
+            hbOwnerManagementReturn = returnContext;
+        }
+    } else if (action === 'edit') {
+        openEditListingModal(listingId);
+        if (!document.getElementById('modalListingEditor')?.classList.contains('hidden')) {
+            hbOwnerManagementReturn = returnContext;
+        }
+    }
+    syncOwnerManagementBackButtons();
 }
 
 function renderAdminListings() {
@@ -1638,76 +2067,135 @@ function renderAdminListings() {
         ? dormsData.filter(d => d.ownerId === activeOwner?.id)
         : dormsData;
     if (!mine.length) {
-        expandedOwnerListingId = null;
-        container.innerHTML = '<p class="text-xs text-slate-500 col-span-full py-6">No listings yet. Use "Add New Unit/Listing" to create your first property.</p>';
+        if (expandedOwnerListingId !== null) closeOwnerRoomDetailsModal();
+        container.innerHTML = '<p class="text-xs text-slate-500 col-span-full py-6">No listings yet. Use "Add Property" to create your first property.</p>';
         return;
     }
-    // Keep the owner's selected property expanded across realtime data refreshes.
+    // Keep the selected room-management dialog in sync with realtime changes.
     // A removed property cannot remain selected.
     if (expandedOwnerListingId !== null && !mine.some(d => d.id === expandedOwnerListingId)) {
-        expandedOwnerListingId = null;
+        closeOwnerRoomDetailsModal();
     }
-    container.innerHTML = mine.map(d => {
+    container.innerHTML = mine.map((d, position) => {
         // Preserve original function index-based toggle signature; index comes from master list.
         const index = dormsData.findIndex(item => item.id === d.id);
-        const expanded = expandedOwnerListingId === d.id;
         const beds = d.rooms.flatMap(r => displayBedSlots(r));
         const totalBeds = beds.length;
         const availableBeds = beds.filter(b => b.status === 'Available').length;
         const hasAvailable = d.rooms.some(r => isRoomAvailable(r.status));
         return `
-        <article data-hb-listing-id="${escHtml(d.id)}" class="rounded-xl border border-slate-200 bg-white overflow-hidden shadow-sm">
-            <button type="button"
-                onclick="toggleOwnerListingDetails(${index})"
-                aria-expanded="${expanded}"
-                aria-controls="ownerListingDetails-${index}"
-                class="w-full p-4 text-left hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand-600 transition-colors">
-                <div class="flex items-start justify-between gap-3">
-                    <div class="min-w-0 flex-1 space-y-1.5">
-                        <h4 class="font-bold text-slate-900 text-sm break-words">${escHtml(d.title)}</h4>
-                        <p class="text-[11px] text-slate-500">
-                            ${d.rooms.length} ${d.rooms.length===1?'room':'rooms'}
-                            <span class="mx-1">·</span>${availableBeds} / ${totalBeds} beds available
-                            <span class="mx-1">·</span><span class="font-semibold text-brand-700">${escHtml(d.priceRangeStr)}</span>
-                        </p>
-                        <p class="text-[10px] text-slate-400">${escHtml(d.lastUpdated)}</p>
-                    </div>
-                    <span class="shrink-0 inline-flex items-center gap-2 text-[11px] font-semibold text-brand-700 pt-1">
-                        <span>${expanded?'Hide details':'View details'}</span>
-                        <i class="fa-solid fa-chevron-${expanded?'up':'down'}" aria-hidden="true"></i>
+        <article data-hb-listing-id="${escHtml(d.id)}" data-hb-property-order="${position}" data-hb-property-search="${escHtml([d.title, d.locationZone, d.type, d.ownerName, d.distance].filter(Boolean).join(' ').toLocaleLowerCase())}" class="hb-owner-student-card bg-white rounded-2xl overflow-hidden border border-slate-200/80 shadow-sm hover:shadow-md transition group flex flex-col">
+            <!-- Property image, type, availability, and updated time: same card anatomy as the student portal. -->
+            <div class="relative h-48 overflow-hidden bg-slate-100">
+                <img src="${safeImageUrl(d.mainImage)}" alt="${escHtml(d.title)}" loading="lazy"
+                    class="w-full h-full object-cover group-hover:scale-105 transition duration-300">
+                <div class="absolute top-3 left-3 flex flex-col space-y-1">
+                    <span class="bg-slate-900/80 backdrop-blur-md text-white text-[10px] font-bold px-2.5 py-1 rounded-lg">
+                        ${escHtml(d.type)}
+                    </span>
+                    <span class="bg-brand-600/90 text-white text-[10px] font-bold px-2.5 py-1 rounded-lg shadow-sm">
+                        ${escHtml(hasAvailable ? 'Available' : d.rooms.some(r=>nextExpectedAvailability(d,r)) ? 'Upcoming vacancy' : 'Full / Occupied')}
                     </span>
                 </div>
-            </button>
-            <div id="ownerListingDetails-${index}"
-                class="owner-listing-expansion ${expanded?'':'hidden '}border-t border-slate-100 px-4 pb-4 pt-3 space-y-3">
-                <div class="flex flex-wrap justify-between items-center gap-2 text-xs">
-                    <span class="font-semibold text-slate-700">Global Availability:</span>
-                    <button type="button" onclick="toggleDormAvailability(${index})" class="${hasAvailable?'bg-brand-600 hover:bg-brand-700':'bg-slate-600 hover:bg-slate-700'} text-white text-[10px] font-bold px-3 py-1.5 rounded-lg">
-                        ${hasAvailable?'Available':'Full / Occupied'}
+                <div class="absolute bottom-2 right-2 bg-slate-900/70 text-white text-[10px] px-2 py-0.5 rounded backdrop-blur-sm">
+                    <i class="fa-solid fa-clock mr-1" aria-hidden="true"></i>${escHtml(d.lastUpdated)}
+                </div>
+            </div>
+
+            <!-- Retain property information; follow the student card's content hierarchy. -->
+            <div class="p-5 flex-1 flex flex-col justify-between space-y-4">
+                <div class="space-y-2">
+                    <div class="flex items-center text-xs text-brand-700 font-bold">
+                        <i class="fa-solid fa-location-dot mr-1" aria-hidden="true"></i>
+                        <span>${escHtml(d.locationZone)} • <span class="text-slate-500 font-normal">${escHtml(d.distance)}</span></span>
+                    </div>
+                    <h4 class="font-bold text-slate-900 text-base leading-snug">
+                        <button type="button" onclick="openOwnerRoomDetailsModal(${index})" aria-haspopup="dialog"
+                            class="text-left hover:text-brand-600 focus-visible:rounded-sm">${escHtml(d.title)}</button>
+                    </h4>
+                    <div class="text-xs text-slate-500 line-clamp-1">
+                        Owner: <strong class="text-slate-700">${escHtml(d.ownerName)}</strong>
+                    </div>
+                    <p class="text-[11px] text-slate-500">
+                        ${d.rooms.length} ${d.rooms.length===1?'room':'rooms'}
+                        <span class="mx-1">·</span>${availableBeds} / ${totalBeds} beds available
+                    </p>
+                </div>
+                <div class="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                        <span class="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">Price Range</span>
+                        <span class="text-base font-extrabold text-slate-900">${escHtml(d.priceRangeStr)}</span>
+                    </div>
+                    <button type="button" onclick="openOwnerRoomDetailsModal(${index})" aria-haspopup="dialog"
+                        aria-label="Manage ${escHtml(d.title)} rooms" title="Manage rooms"
+                        class="hb-owner-card-details-icon bg-brand-600 hover:bg-brand-700 text-white rounded-xl transition shadow-md shadow-brand-600/20">
+                        <i class="fa-solid fa-eye" aria-hidden="true"></i>
                     </button>
-                </div>
-                <div class="space-y-2 border-t border-slate-100 pt-3">
-                    ${d.rooms.map(r => `<div data-hb-room-name="${escHtml(r.name)}" class="rounded-lg bg-slate-50 border border-slate-200 p-3">
-                        <div class="flex justify-between gap-2 mb-2"><strong class="text-xs">${escHtml(r.name)}</strong>
-                            <span class="text-[11px] font-semibold text-brand-700">${displayBedSlots(r).filter(b=>b.status==='Available').length} / ${displayBedSlots(r).length} available</span></div>
-                        <div class="flex gap-2 flex-wrap">${displayBedSlots(r).map(b => `<button type="button"
-                            ${b.status==='Occupied'||b.reservedFor?'disabled title="Occupied or has an approved advance reservation"':''}
-                            onclick="toggleBedAvailability(${bedActionParams(d.id,r.name,b.id)})"
-                            aria-pressed="${b.status==='Unavailable'}"
-                            class="rounded-lg px-3 py-2 text-[11px] font-semibold border ${b.status==='Occupied'?'bg-slate-300 text-slate-600 cursor-not-allowed':b.status==='Available'?'bg-brand-50 border-brand-300 text-brand-800 hover:bg-brand-100':'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'}">
-                            ${escHtml(b.id.replace('bed-','Bed '))}: ${escHtml(b.reservedFor ? `Reserved ${b.reservedFor}` : b.status)}</button>`).join('')}</div>
-                        <button type="button" onclick="hbCalOpenOwner(${bedActionParams(d.id,r.name)})" class="mt-2 text-[11px] font-bold text-brand-700 hover:underline"><i class="fa-regular fa-calendar-days mr-1"></i>Availability calendar</button>
-                    </div>`).join('')}
-                </div>
-                <div class="flex flex-wrap gap-2 text-xs">
-                    <button type="button" onclick="openTenantAssignmentModal(null,'${validListingId(d.id) ? d.id : ''}')" class="bg-brand-50 border border-brand-200 text-brand-800 rounded-lg px-3 py-2 font-bold">Assign Tenant</button>
-                    <button type="button" onclick="openEditListingModal('${validListingId(d.id) ? d.id : ''}')" class="bg-slate-100 border border-slate-200 text-slate-700 rounded-lg px-3 py-2 font-bold">Edit Property & Rooms</button>
-                    <button type="button" onclick="deleteListing('${validListingId(d.id) ? d.id : ''}')" class="bg-rose-50 border border-rose-200 text-rose-700 rounded-lg px-3 py-2 font-bold">Delete</button>
                 </div>
             </div>
         </article>`;
     }).join('');
+    filterOwnerPropertyCards();
+    if (expandedOwnerListingId !== null) renderOwnerRoomDetailsModal();
 }
+
+/**
+ * Owner-only three-column property grid with stable listing-card nodes.
+ * Room management opens in a separate modal, so no card or row shifts.
+ * Filtering and resizing never mutate the underlying property information.
+ */
+function filterOwnerPropertyCards() {
+    const input = document.getElementById('hbOwnerPropertySearch');
+    const container = document.getElementById('adminListingsContainer');
+    const status = document.getElementById('hbOwnerPropertySearchStatus');
+    if (!container) return;
+
+    const term = String(input?.value || '').trim().toLocaleLowerCase();
+    const cards = Array.from(container.querySelectorAll('.hb-owner-student-card'))
+        .sort((a, b) => Number(a.dataset.hbPropertyOrder) - Number(b.dataset.hbPropertyOrder));
+    if (!cards.length) return;
+
+    // Responsive columns depend on the actual workspace width, not the full
+    // browser width (the owner sidebar takes part of the latter).
+    const width = container.getBoundingClientRect().width || window.innerWidth;
+    const columnCount = width >= 860 ? 3 : width >= 555 ? 2 : 1;
+    container.style.gridTemplateColumns = `repeat(${columnCount}, minmax(0, 1fr))`;
+    const columns = Array.from({ length: columnCount }, (_, i) => {
+        const col = document.createElement('div');
+        col.className = 'hb-owner-property-column';
+        col.dataset.hbPropertyColumn = String(i + 1);
+        return col;
+    });
+
+    let matching = 0;
+    for (const card of cards) {
+        const matches = !term || (card.dataset.hbPropertySearch || '').includes(term);
+        card.hidden = !matches;
+        // Move DOM nodes rather than cloning: IDs, button callbacks, and
+        // content are preserved, including currently expanded details.
+        columns[(matches ? matching++ : 0) % columnCount].append(card);
+    }
+    container.replaceChildren(...columns);
+
+    if (status) {
+        status.hidden = !term;
+        status.textContent = !term ? '' : matching
+            ? `Showing ${matching} of ${cards.length} properties.`
+            : 'No properties match your search.';
+    }
+}
+
+// Respond to workspace resizing without refreshing property data or state.
+let hbOwnerPropertiesResizeQueued = false;
+window.addEventListener('resize', () => {
+    if (hbOwnerPropertiesResizeQueued) return;
+    hbOwnerPropertiesResizeQueued = true;
+    requestAnimationFrame(() => {
+        hbOwnerPropertiesResizeQueued = false;
+        const panel = document.getElementById('tabContentListings');
+        if (panel && !panel.classList.contains('hidden')) filterOwnerPropertyCards();
+    });
+}, { passive: true });
 
 async function toggleBedAvailability(listingId, roomName, bedSlot) {
     const listing = getOwnerListings().find(d=>d.id===listingId);
@@ -1779,6 +2267,9 @@ function reconcileOpenListingEditor() {
 }
 
 function openNewListingModal() {
+    // New/Edit editor starts fresh; ownerRoomModalAction sets Back only after it opens.
+    hbOwnerManagementReturn = null;
+    syncOwnerManagementBackButtons();
     if (HomeboundStore.configured && !activeOwner) {
         showToast('Log in as a landlord to add a property.', 'error'); return;
     }
@@ -1887,11 +2378,15 @@ function regenerateRoomBedSlots(index,input) {
     renderRoomEditorBedSlots(index);
 }
 
-function removeListingRoom(index) {
+async function removeListingRoom(index) {
     if (document.querySelectorAll('.listing-room-form').length <= 1) {
         showToast('Each property must have at least one room.', 'error'); return;
     }
-    document.getElementById(`editorRoom-${index}`)?.remove();
+    const roomElement = document.getElementById(`editorRoom-${index}`);
+    if (!roomElement) return;
+    const roomName = roomElement.querySelector('.room-name')?.value.trim() || `Room ${index}`;
+    if (!await homeboundConfirm({title: 'Remove room?', message: `Remove "${roomName}" from this property form? The change will take effect when you save the listing.`, confirmLabel: 'Remove room'})) return;
+    roomElement.remove();
 }
 
 function parseHttpsImageUrl(raw) {
@@ -1910,8 +2405,15 @@ async function saveListing(event) {
     const field = id => document.getElementById(id).value.trim();
     const roomEls = [...document.querySelectorAll('.listing-room-form')];
     const button = document.getElementById('saveListingButton');
+    homeboundRequireFormEmails();
+    if (!document.getElementById('listingEditorForm').reportValidity()) return;
     try {
         if (!roomEls.length) throw new Error('Each property needs at least one room.');
+        const mainPhotoZone = document.getElementById('listingMainDrop');
+        if (!editingListingId && !(mainPhotoZone?.pendingFiles?.length || mainPhotoZone?.existingImages?.length)) {
+            mainPhotoZone?.scrollIntoView({block:'center', behavior:'smooth'});
+            throw new Error('A main property photo is required. Please choose or drag a photo before saving the new listing.');
+        }
         if (field('listingPhone').length < 7) throw new Error('Enter a valid owner contact phone number.');
         const prepared = roomEls.map(el => {
             const read = className => el.querySelector('.' + className).value.trim();
@@ -1945,10 +2447,15 @@ async function saveListing(event) {
             const {zone, ...room} = data;
             rooms.push({...room, images});
         }
-        const mainImages = await collectZoneImages(document.getElementById('listingMainDrop'),imageWarnings);
+        const mainImages = await collectZoneImages(mainPhotoZone,imageWarnings);
+        // No saving a newly created property with only a placeholder or room photo:
+        // the main property image must actually upload (or persist in demo mode).
+        if (!editingListingId && !mainImages[0]) {
+            throw new Error('The required main property photo could not be uploaded. Check the image and connection, then try again. The listing was not saved.');
+        }
         if (imageWarnings.length) {
             const message = `${imageWarnings.length} selected photo(s) failed to upload.\n\n${imageWarnings.join('\n').slice(0, 950)}\n\nSave the listing without those photos? Choose Cancel to keep the form open and retry.`;
-            if (!window.confirm(message)) {
+            if (!await homeboundConfirm({title: 'Photo upload incomplete', message, confirmLabel: 'Save without failed photos', tone: 'warning'})) {
                 throw new Error('Photo upload was unsuccessful. Your listing form is still open; check Supabase Storage and try saving again.');
             }
         }
@@ -1962,7 +2469,7 @@ async function saveListing(event) {
             lat: listingDraftCoordinates?.lat ?? null,
             lng: listingDraftCoordinates?.lng ?? null,
             ownerName: field('listingOwner'), ownerPhone: field('listingPhone'),
-            mainImage: mainImages[0] || rooms[0].images[0] || '',
+            mainImage: mainImages[0] || (editingListingId ? (rooms[0].images[0] || '') : ''),
             rooms, minPrice, maxPrice,
             priceRangeStr: minPrice === maxPrice ? `₱${minPrice.toLocaleString()} / mo`
                 : `₱${minPrice.toLocaleString()} - ₱${maxPrice.toLocaleString()} / mo`,
@@ -1994,10 +2501,11 @@ async function deleteListing(id) {
     if (HomeboundStore.configured && item.ownerId !== activeOwner?.id) {
         showToast('You can only delete your own listings.', 'error'); return;
     }
-    if (!window.confirm(`Delete "${item.title}" and all its rooms? This cannot be undone.`)) return;
+    if (!await homeboundConfirm({title: 'Delete property?', message: `Delete "${item.title}" and all its rooms? This cannot be undone.`, confirmLabel: 'Delete property'})) return;
     try {
         if (HomeboundStore.configured) await HomeboundStore.remove(id);
         dormsData = dormsData.filter(d => d.id !== id);
+        if (expandedOwnerListingId === id) closeOwnerRoomDetailsModal();
         refreshListingViews();
         showToast('Property listing deleted.', 'success');
     } catch (err) {
@@ -2087,7 +2595,9 @@ function renderStudentHoldList() {
     const list=document.getElementById('studentHoldList');
     if (!list) return;
     list.innerHTML=studentHolds.map(h=>`<button type="button" onclick="selectStudentHold(${bedActionParams(h.id)})"
-      class="block w-full text-left rounded-lg border p-2 text-xs ${activeUserHold?.id===h.id?'border-green-500 bg-green-50':'border-slate-200 hover:bg-slate-50'}">
+      class="block w-full text-left rounded-lg border p-2 text-xs ${activeUserHold?.id===h.id ?
+          (h.status==='Confirmed Visit'?'border-green-500 bg-green-50':h.status==='Declined'?'border-rose-400 bg-rose-50':'border-amber-400 bg-amber-50') :
+          'border-slate-200 hover:bg-slate-50'}">
       <span class="font-bold block">${escHtml(h.dormTitle || lookupPropertyName(h.dormId))}</span>
       <span class="block text-slate-600">${escHtml(h.roomName)} · ${escHtml(h.visitDate)} ${escHtml(formatVisitTime(h.visitTime))}</span>
       <span class="font-bold ${holdStatusColor(h.status)}">${escHtml(holdStatusLabel(h.status))}</span>
@@ -2098,7 +2608,9 @@ function renderStudentHoldList() {
     const confirmed=status==='Confirmed Visit';
     const rented=status==='Rented';
     document.getElementById('holdConfirmationTitle').textContent='Your Hold Requests';
-    document.getElementById('holdRequestStatus').textContent=`Selected: ${holdStatusLabel(status)}`;
+    const holdStatusNode=document.getElementById('holdRequestStatus');
+    holdStatusNode.textContent=`Selected: ${holdStatusLabel(status)}`;
+    holdStatusNode.className=`text-xs font-semibold ${holdStatusColor(status)}`;
     document.getElementById('holdRequestDescription').textContent=rented
       ? 'The landlord has recorded your rental. Contact them about your agreement and payment instructions.'
       : confirmed ? 'Your visitation was approved. Please attend at the agreed date and time.'
@@ -2122,6 +2634,17 @@ function refreshHoldBanner() {
         banner.classList.add('hidden');banner.classList.remove('flex');
     } else {
         const top=visible[0];
+        banner.classList.remove('bg-amber-50','text-amber-800','border-amber-200','bg-rose-50','text-rose-800','border-rose-200','bg-green-50','text-green-800','border-green-200');
+        const bannerColors=top.status==='Confirmed Visit' || top.status==='Rented' ?
+            ['bg-green-50','text-green-800','border-green-200'] :
+            top.status==='Declined' || top.status==='Expired' ?
+            ['bg-rose-50','text-rose-800','border-rose-200'] :
+            ['bg-amber-50','text-amber-800','border-amber-200'];
+        banner.classList.add(...bannerColors);
+        const statusIcon=banner.querySelector('i');
+        if(statusIcon){statusIcon.classList.remove('text-amber-600','text-green-600','text-rose-600');statusIcon.classList.add(bannerColors[0]==='bg-green-50'?'text-green-600':bannerColors[0]==='bg-rose-50'?'text-rose-600':'text-amber-600');}
+        const closeButton=banner.querySelector('button[aria-label="Dismiss hold updates"]');
+        if(closeButton){closeButton.classList.remove('text-amber-700','text-rose-700','text-green-700');closeButton.classList.add(bannerColors[0]==='bg-green-50'?'text-green-700':bannerColors[0]==='bg-rose-50'?'text-rose-700':'text-amber-700');}
         document.getElementById('holdDormName').textContent=top.dormTitle || lookupPropertyName(top.dormId);
         document.getElementById('holdBannerSummary').textContent=`· ${holdStatusLabel(top.status)}${visible.length>1?` · ${visible.length} updates`:''}`;
         banner.classList.remove('hidden');banner.classList.add('flex');
@@ -2178,7 +2701,11 @@ async function loadOwnerData() {
 function customAmenityTag(name) {
     return `<label class="inline-flex items-center gap-1 bg-brand-50 border border-brand-200 rounded-lg px-2 py-1">
       <input type="checkbox" class="custom-amenity sr-only" value="${escHtml(name)}" checked>
-      <span>${escHtml(name)}</span><button type="button" onclick="this.closest('label').remove()" aria-label="Remove amenity" class="text-rose-600 font-bold ml-1">×</button></label>`;
+      <span>${escHtml(name)}</span><button type="button" onclick="confirmRemoveCustomAmenity(this)" aria-label="Remove amenity" class="text-rose-600 font-bold ml-1">×</button></label>`;
+}
+async function confirmRemoveCustomAmenity(button) {
+    const label = button?.closest('label');
+    if (label && await homeboundConfirm({title: 'Remove amenity?', message: 'Remove this custom amenity from the property form?', confirmLabel: 'Remove amenity'})) label.remove();
 }
 function addCustomAmenity(index) {
     const input = document.getElementById(`customAmenityInput-${index}`);
@@ -2341,11 +2868,13 @@ function setupImageDropHandling() {
         document.querySelectorAll('.image-dropzone').forEach(zone => markImageDropzone(zone, false));
     });
 }
-function removeZoneImage(id, which, index) {
+async function removeZoneImage(id, which, index) {
     const zone = document.getElementById(id);
     if (!zone) return;
-    if (which === 'existing') zone.existingImages.splice(index, 1);
-    else zone.pendingFiles.splice(index, 1);
+    const source = which === 'existing' ? zone.existingImages : zone.pendingFiles;
+    if (!Array.isArray(source) || index < 0 || index >= source.length) return;
+    if (!await homeboundConfirm({title: 'Remove photo?', message: 'Remove this photo from the property form? Changes to saved photos take effect when you save the listing.', confirmLabel: 'Remove photo'})) return;
+    source.splice(index, 1);
     renderZoneImages(id);
 }
 function renderZoneImages(id) {
@@ -2400,6 +2929,29 @@ async function collectZoneImages(zone, warnings = []) {
     return zone.singleImage ? urls.slice(0, 1) : urls;
 }
 setupImageDropHandling();
+// All email fields in forms are mandatory when available to the user.
+// The hidden landlord email in passcode-only demo mode is intentionally excluded.
+function homeboundRequireFormEmails() {
+    document.querySelectorAll('form input[type="email"]').forEach(input => {
+        const isHiddenDemoLogin = input.id === 'ownerEmail' && !HomeboundStore.configured;
+        input.required = !isHiddenDemoLogin;
+        if (input.required) input.setAttribute('aria-required', 'true');
+        else input.removeAttribute('aria-required');
+    });
+}
+homeboundRequireFormEmails();
+// New forms can be rendered after initial page load. Validate them as well.
+document.addEventListener('focusin', event => {
+    if (event.target?.matches?.('form input[type="email"]')) homeboundRequireFormEmails();
+});
+// Also cover any new email fields added by later-rendered forms.
+new MutationObserver(changes => {
+    if (changes.some(change => Array.from(change.addedNodes).some(node =>
+        node.nodeType === 1 && (node.matches?.('form input[type="email"]') ||
+            node.querySelector?.('form input[type="email"]'))))) {
+        homeboundRequireFormEmails();
+    }
+}).observe(document.body, {childList: true, subtree: true});
 function readSavedStudentConversations() {
     const records=[];
     for (let i=0;i<localStorage.length;i++) {
@@ -2528,7 +3080,7 @@ async function refreshStudentChat() {
         }
         const box = document.getElementById('liveChatMessages');
         box.innerHTML = messages.length ? '' : '<p class="text-center text-slate-400 text-xs">Ask a question about this property to start a conversation.</p>';
-        messages.forEach(m => appendChatMessage(m.body,m.sender));
+        messages.forEach(m => appendChatMessage(m.body,m.sender,'liveChatMessages',m.created_at || m.createdAt));
         if(typeof renderAdvanceChatStatuses==='function') renderAdvanceChatStatuses();
         if (currentPortal==='student') markStudentChatSeen(messages);
     } catch (err) { console.warn('Chat refresh failed:',err.message); }
@@ -2548,7 +3100,7 @@ async function loadOwnerInbox() {
     list.innerHTML = ownerConversations.length ? ownerConversations.map(c =>
         `<button type="button" onclick="openOwnerConversation('${c.id}')" class="block w-full text-left p-3 border rounded-lg ${ownerConversationId===c.id?'bg-brand-50 border-brand-500':'bg-white border-slate-200'} hover:bg-brand-50">
            <strong class="block text-xs">${escHtml(c.listings?.title || lookupPropertyName(c.listing_id))}</strong>
-           <span class="text-[10px] text-slate-500">${escHtml(new Date(c.updated_at).toLocaleString())}</span></button>`
+           <span class="text-[10px] text-slate-500">${escHtml(hbChatTimestamp(c.updated_at||c.updatedAt))}</span></button>`
     ).join('') : '<p class="p-3 text-xs text-slate-400">No student messages yet.</p>';
     if (ownerConversationId && ownerConversations.some(c => c.id===ownerConversationId)) await openOwnerConversation(ownerConversationId,false);
 }
@@ -2564,7 +3116,7 @@ async function openOwnerConversation(id,refreshList = true) {
         const messages = HomeboundStore.configured ? await HomeboundStore.ownerMessages(id)
             : (demoConversations.find(c => c.id===id)?.messages || []);
         box.innerHTML = '';
-        messages.forEach(m => appendChatMessage(m.body,m.sender,'ownerChatMessages'));
+        messages.forEach(m => appendChatMessage(m.body,m.sender,'ownerChatMessages',m.created_at || m.createdAt));
         if (refreshList) {
             document.querySelectorAll('#ownerConversationList button').forEach(btn => btn.classList.remove('border-brand-500','bg-brand-50'));
         }
@@ -2642,6 +3194,7 @@ async function sendOwnerReply(e) {
             conversation.messages.push({id: crypto.randomUUID(), sender: 'owner', body,
                 created_at: new Date().toISOString()});
             conversation.updatedAt = new Date().toISOString();
+            saveDemoConversations();
         }
         input.value = '';
         clearOwnerImageAttachment();
@@ -2657,12 +3210,23 @@ async function sendOwnerReply(e) {
         sendButton.disabled = !ownerConversationId;
     }
 }
-function updateAIAssistant() {
-    if (aiContext === currentPortal) return;
+function updateAIAssistant(force = false) {
+    if (!force && aiContext === currentPortal) return;
     aiContext = currentPortal;
+    aiChatRenderVersion += 1;
+
+    // Delete history written by an older version of the AI chat feature.
+    // Do not touch student-owner conversations or Supabase messages.
+    try {
+        localStorage.removeItem('homebound-ai-chat-history-v1-student');
+        localStorage.removeItem('homebound-ai-chat-history-v1-owner');
+    } catch (_) { /* Browser storage may be disabled. */ }
+
     const owner = currentPortal === 'owner';
     document.getElementById('aiAssistantTitle').textContent = owner ? 'Homebound Owner Assistant' : 'Homebound Listing Assistant';
-    document.getElementById('aiInput').placeholder = owner ? 'Ask about vacancies, pricing, or inquiries…' : 'Ask about budget, location, or amenities…';
+    const input = document.getElementById('aiInput');
+    input.placeholder = owner ? 'Ask about vacancies, pricing, or inquiries…' : 'Ask about budget, location, or amenities…';
+    input.value = '';
     document.getElementById('aiChatBody').innerHTML = `<div class="bg-white border border-slate-200 rounded-xl p-3 shadow-sm space-y-2">
        <p>${owner ? 'Hi! I can suggest ways to improve your listings, handle inquiries and manage availability.' : 'Hi! I can help you find available properties based on your location, budget and preferred amenities.'}</p>
        <p class="font-bold">Try asking:</p>
@@ -2677,99 +3241,241 @@ function refreshDashboardStats() {
     const totalBeds=rooms.reduce((sum,r)=>sum+displayBedSlots(r).length,0);
     document.getElementById('statOccupancy').textContent = `${available} / ${totalBeds}`;
     const total = tenantRecords.filter(t => t.status === 'Active').reduce((sum,t) => sum + Number(t.monthly_rent || 0),0);
-    document.getElementById('statRevenue').textContent = `₱${total.toLocaleString()}`;
+    const statRevenue = document.getElementById('statRevenue');
+    if (statRevenue) statRevenue.textContent = `₱${total.toLocaleString()}`;
     renderAdminTables();
     renderOwnerOverviewDetails();
 }
 
 // Owner overview presentation only: reads existing records; never writes to Supabase.
+let hbOverviewCalendarMonth = null;
+let hbOverviewSelectedDate = null;
+
+function hbOverviewGetScheduleEvents() {
+    const entries = [];
+    const add = (rawDate, label, section, icon, kind, recordId) => {
+        const date = String(rawDate || '').slice(0, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || recordId == null || String(recordId) === '') return;
+        entries.push({date, label, section, icon, kind, recordId:String(recordId)});
+    };
+    const holds = getOwnerHoldList();
+    holds.filter(h => h.status === 'Confirmed Visit').forEach(h => {
+        const time = h.visit_time || h.visitTime || '';
+        add(h.visit_date || h.visitDate,
+            `Confirmed visitation · ${lookupPropertyName(h.listing_id || h.dormId)}${time ? ' · ' + formatVisitTime(time) : ''}`,
+            'visitations', 'fa-calendar-check', 'hold', h.id);
+    });
+    tenantRecords.filter(t => t.status === 'Active' && t.planned_end_date).forEach(t =>
+        add(t.planned_end_date, `Expected move-out · ${t.tenant_name || lookupPropertyName(t.listing_id)}`,
+            'payments', 'fa-door-open', 'tenant', t.id));
+    const reservations = typeof hbAdvanceOwnerRecords !== 'undefined' ? hbAdvanceOwnerRecords : [];
+    reservations.filter(r => r.status === 'Approved' && !(r.activated_tenancy_id || r.activated)).forEach(r => {
+        const property = lookupPropertyName(r.listing_id || r.listingId);
+        add(r.move_in_date || r.moveIn, `Approved reservation move-in · ${property}`, 'reservations', 'fa-key', 'reservation', r.id);
+        add(r.move_out_date || r.moveOut, `Scheduled reservation checkout · ${property}`, 'reservations', 'fa-calendar-days', 'reservation', r.id);
+    });
+    getPaymentViewRecords().filter(p => p.status !== 'Paid').forEach(p =>
+        add(p.dueDate, `Rent due · ${p.tenantName || p.unitName}`, 'payments', 'fa-receipt', 'payment', p.id));
+    return entries.sort((a,b) => a.date.localeCompare(b.date) || a.label.localeCompare(b.label));
+}
+
+function hbOverviewSelectDay(date) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) return;
+    hbOverviewSelectedDate = date;
+    hbOverviewCalendarMonth = date.slice(0,7);
+    hbOverviewRenderCalendar();
+}
+
+function hbOverviewChangeMonth(offset) {
+    const month = hbOverviewCalendarMonth || currentPhilippineDate().slice(0,7);
+    const [year, number] = month.split('-').map(Number);
+    const target = new Date(Date.UTC(year, number-1+offset, 1));
+    hbOverviewCalendarMonth = target.toISOString().slice(0,7);
+    // Focus on today in the current month; otherwise select the first day.
+    const today = currentPhilippineDate();
+    hbOverviewSelectedDate = today.startsWith(hbOverviewCalendarMonth) ? today : `${hbOverviewCalendarMonth}-01`;
+    hbOverviewRenderCalendar();
+}
+
+function hbOverviewRenderCalendar() {
+    const grid = document.getElementById('hbOverviewCalendarGrid');
+    const eventsNode = document.getElementById('hbOverviewSchedules');
+    if (!grid || !eventsNode) return;
+    const today = currentPhilippineDate();
+    if (!hbOverviewCalendarMonth) hbOverviewCalendarMonth = today.slice(0,7);
+    if (!hbOverviewSelectedDate || !hbOverviewSelectedDate.startsWith(hbOverviewCalendarMonth))
+        hbOverviewSelectedDate = today.startsWith(hbOverviewCalendarMonth) ? today : `${hbOverviewCalendarMonth}-01`;
+    const [year, month] = hbOverviewCalendarMonth.split('-').map(Number);
+    const firstWeekday = new Date(Date.UTC(year,month-1,1)).getUTCDay();
+    const days = new Date(Date.UTC(year,month,0)).getUTCDate();
+    const monthName = new Intl.DateTimeFormat('en-PH',{month:'long',year:'numeric',timeZone:'UTC'})
+        .format(new Date(Date.UTC(year,month-1,1)));
+    const label = document.getElementById('hbOverviewCalendarHeading');
+    if (label) label.textContent = monthName;
+    const events = hbOverviewGetScheduleEvents();
+    const counts = new Map();
+    for (const event of events) counts.set(event.date,(counts.get(event.date)||0)+1);
+    let markup = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat']
+        .map(day=>`<span class="hb-overview-weekday">${day}</span>`).join('');
+    for (let i=0;i<firstWeekday;i++) markup += '<span class="hb-overview-day-empty" aria-hidden="true"></span>';
+    for (let day=1;day<=days;day++) {
+        const date = `${hbOverviewCalendarMonth}-${String(day).padStart(2,'0')}`;
+        const count = counts.get(date)||0;
+        const classes = ['hb-overview-day', date===today?'is-today':'', date===hbOverviewSelectedDate?'is-selected':''].filter(Boolean).join(' ');
+        markup += `<button type="button" class="${classes}" onclick="hbOverviewSelectDay('${date}')"
+            aria-pressed="${date===hbOverviewSelectedDate}" aria-label="${date}${count ? ', '+count+' scheduled reminder'+(count===1?'':'s') : ', no scheduled reminders'}" title="${date}${count ? ': '+count+' reminder(s)' : ''}">
+            <span>${day}</span>${count ? '<i class="fa-solid fa-bell hb-overview-reminder-icon" aria-hidden="true"></i>' : ''}
+            </button>`;
+    }
+    grid.innerHTML = markup;
+    const header = document.getElementById('hbOverviewSelectedDayHeading');
+    if (header) header.textContent = new Intl.DateTimeFormat('en-PH',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'})
+        .format(new Date(`${hbOverviewSelectedDate}T00:00:00Z`));
+    const daily = events.filter(e=>e.date === hbOverviewSelectedDate);
+    eventsNode.innerHTML = daily.length ? daily.map(event=>`<button type="button" onclick="hbOverviewOpenScheduleRecord(${bedActionParams(event.section, event.kind, event.recordId)})" class="hb-overview-row hb-overview-record-link" title="Open this specific record">
+        <i class="fa-solid ${event.icon}" aria-hidden="true"></i><span>${escHtml(event.label)}</span><i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>`).join('') :
+        '<p class="hb-overview-empty">No reminders scheduled for this day.</p>';
+}
+
+// Owner Overview: open the exact selected calendar record, not only its tab.
+// This is navigation-only. No hold, reservation, or payment is modified.
+function hbOverviewFocusRecord(element) {
+    if (!element || !element.isConnected) {
+        showToast('This record is not currently visible. Refresh the management section.', 'info');
+        return;
+    }
+    element.scrollIntoView({behavior:'smooth',block:'center',inline:'nearest'});
+    element.classList.add('ring-2','ring-emerald-500','bg-emerald-50');
+    setTimeout(() => element.classList.remove('ring-2','ring-emerald-500','bg-emerald-50'), 5500);
+}
+
+async function hbOverviewOpenScheduleRecord(section, kind, recordId) {
+    if (currentPortal !== 'owner' || !recordId) return;
+    if (section === 'payments' && (kind === 'tenant' || kind === 'payment')) {
+        await openPrescriptiveTarget('payments',kind,recordId);
+        return;
+    }
+    if (section === 'visitations' && kind === 'hold') {
+        switchAdminTab('visitations');
+        // The switch starts a load; wait for a definitive list before locating the row.
+        await loadOwnerHolds();
+        if (document.getElementById('tabContentVisitations')?.classList.contains('hidden')) return;
+        const card = [...document.querySelectorAll('#tabContentVisitations [data-hb-hold-id]')]
+            .find(el => el.dataset.hbHoldId === String(recordId));
+        hbOverviewFocusRecord(card);
+        return;
+    }
+    if (section === 'reservations' && kind === 'reservation') {
+        switchAdminTab('reservations');
+        await loadAdvanceReservations();
+        if (document.getElementById('tabContentReservations')?.classList.contains('hidden')) return;
+        // Reservation cards can live in either pending or reviewed sections, and
+        // history may be filtered/sorted. Find the actual card by its stable ID.
+        const card = [...document.querySelectorAll('#tabContentReservations [data-hb-reservation-id]')]
+            .find(el => el.dataset.hbReservationId === String(recordId));
+        hbOverviewFocusRecord(card);
+    }
+}
+
+function hbOverviewPrescriptivePeriod() {
+    // Recommendations in Overview always cover the latest 12 calendar months.
+    // They do not silently inherit a filter chosen on the separate Analytics page.
+    const [year,month] = currentPhilippineDate().slice(0,7).split('-').map(Number);
+    const months = Array.from({length:12},(_,i)=>{
+        const day = new Date(Date.UTC(year, month-1-11+i, 1));
+        const key = day.toISOString().slice(0,7);
+        return {key, label:new Intl.DateTimeFormat('en-PH',{month:'short',year:'numeric',timeZone:'UTC'}).format(day)};
+    });
+    return {valid:true,start:months[0].key,end:months[months.length-1].key,months};
+}
+
+function hbOverviewPrescriptiveOccupancy(period, listings) {
+    const capacity = listings.reduce((sum,d)=>sum+(d.rooms||[]).reduce((n,r)=>n+displayBedSlots(r).length,0),0);
+    return period.months.map(m=>{
+        const [year,month] = m.key.split('-').map(Number);
+        const days = new Date(Date.UTC(year,month,0)).getUTCDate();
+        const first=`${m.key}-01`,last=`${m.key}-${String(days).padStart(2,'0')}`;
+        let occupiedDays=0;
+        for(const tenant of tenantRecords) {
+            if(!tenant.start_date || !listings.some(d=>d.id===tenant.listing_id)) continue;
+            const ending = tenant.status==='Ended' ? tenant.end_date : (tenant.planned_end_date||last);
+            if(!ending) continue;
+            const a=tenant.start_date>first?tenant.start_date:first;
+            const b=ending<last?ending:last;
+            if(a<=b) occupiedDays+=Math.round((Date.parse(`${b}T00:00:00Z`)-Date.parse(`${a}T00:00:00Z`))/86400000)+1;
+        }
+        return capacity && tenantRecords.length ? Math.round(Math.min(100,occupiedDays/(capacity*days)*1000))/10 : null;
+    });
+}
+
 function renderOwnerOverviewDetails() {
     const overview = document.getElementById('tabContentOverview');
     if (!overview) return;
     const listings = getOwnerListings();
-    const allBeds = listings.flatMap(d => (d.rooms || []).flatMap(r => displayBedSlots(r)));
-    const openBeds = allBeds.filter(b => b.status === 'Available').length;
-    const occupiedBeds = allBeds.filter(b => b.status === 'Occupied').length;
-    const percentage = allBeds.length ? Math.round(occupiedBeds / allBeds.length * 100) : 0;
-    const tenants = tenantRecords.filter(t => t.status === 'Active');
-    const paymentView = getPaymentViewRecords();
+    const beds = listings.flatMap(d => (d.rooms||[]).flatMap(r=>displayBedSlots(r)));
+    const occupied = beds.filter(b=>b.status==='Occupied').length;
+    const pct = beds.length ? Math.round(occupied/beds.length*100) : 0;
+    const payments = getPaymentViewRecords();
     const today = currentPhilippineDate();
-    const month = today.slice(0, 7);
-    const paid = paymentView.filter(p => p.status === 'Paid' && String(p.paidAt || '').slice(0, 7) === month)
-        .reduce((sum, p) => sum + Number(p.amount || 0), 0);
-    const unpaid = paymentView.filter(p => p.status !== 'Paid' && p.dueDate <= today)
-        .reduce((sum, p) => sum + Number(p.amount || 0), 0);
-    const dueInMonth = paymentView.filter(p => String(p.dueDate).startsWith(month))
-        .reduce((sum, p) => sum + Number(p.amount || 0), 0);
-    const paidInMonthDues = paymentView.filter(p => String(p.dueDate).startsWith(month) && p.status === 'Paid')
-        .reduce((sum, p) => sum + Number(p.amount || 0), 0);
-    const percentPaid = dueInMonth ? Math.min(100, Math.round(100 * paidInMonthDues / dueInMonth)) : 0;
-    const set = (id, value) => { const node = document.getElementById(id); if (node) node.textContent = value; };
-    set('hbOverviewMonth', new Date().toLocaleDateString('en-PH', { month:'long', year:'numeric', timeZone:'Asia/Manila' }));
-    set('ownerOverviewDate', new Date().toLocaleDateString('en-PH', { month:'long', year:'numeric', timeZone:'Asia/Manila' }));
-    set('hbOverviewProperties', listings.length);
-    set('hbOverviewTenants', tenants.length);
-    set('hbOverviewOccupancy', `${percentage}%`);
-    set('hbOverviewPaid', formatPeso(paid));
-    set('hbOverviewOutstanding', formatPeso(unpaid));
-    set('hbOverviewPaidDetail', formatPeso(paid));
-    set('hbOverviewUnpaidDetail', formatPeso(unpaid));
-    set('hbOverviewDonutValue', `${percentage}%`);
-    const circle = document.getElementById('hbOverviewDonut');
-    if (circle) { circle.style.setProperty('--hb-occupancy', `${percentage}%`); circle.setAttribute('aria-label', `${percentage}% of ${allBeds.length} beds marked occupied`); }
-    const bar = document.getElementById('hbOverviewPaidBar');
-    if (bar) bar.style.width = `${percentPaid}%`;
-    const propertyBars = document.getElementById('hbOverviewPropertyBars');
-    if (propertyBars) propertyBars.innerHTML = listings.length ? listings.slice(0, 5).map(d => {
-        const beds = (d.rooms || []).flatMap(r => displayBedSlots(r));
-        const used = beds.filter(b => b.status === 'Occupied').length;
-        const pct = beds.length ? Math.round(used / beds.length * 100) : 0;
-        return `<div class="hb-overview-property-row"><div><span title="${escHtml(d.title)}">${escHtml(d.title)}</span><small>${used}/${beds.length} occupied</small></div><div class="hb-overview-track"><span style="width:${pct}%"></span></div></div>`;
-    }).join('') : '<p class="hb-overview-empty">No properties yet. Open My Properties to add one.</p>';
-
-    const holds = getOwnerHoldList();
-    const pendingVisits = holds.filter(h => h.status === 'Pending Approval').length;
-    const reservationRecords = typeof hbAdvanceOwnerRecords !== 'undefined' ? hbAdvanceOwnerRecords : [];
-    const pendingReservations = reservationRecords.filter(r => r.status === 'Pending').length;
-    const overdue = paymentView.filter(p => p.status === 'Overdue');
-    const attention = [
-        {label:'Overdue rent records', value:overdue.length, section:'payments', icon:'fa-receipt'},
-        {label:'Pending visitation requests', value:pendingVisits, section:'visitations', icon:'fa-calendar-check'},
-        {label:'Pending reservations', value:pendingReservations, section:'reservations', icon:'fa-calendar-days'},
-        {label:'Student conversations', value:ownerConversations.length, section:'chats', icon:'fa-comments'}
-    ].filter(x => x.value > 0);
-    const renderRow = item => `<button type="button" onclick="switchAdminTab('${item.section}')" class="hb-overview-row"><i class="fa-solid ${item.icon}" aria-hidden="true"></i><span>${escHtml(item.label)}</span><strong>${escHtml(item.value)}</strong></button>`;
-    const attentionNode = document.getElementById('hbOverviewAttention');
-    if (attentionNode) attentionNode.innerHTML = attention.length ? attention.map(renderRow).join('') : '<p class="hb-overview-empty">Nothing urgent in your recorded requests or rent dues.</p>';
-
-    const upcoming = [];
-    const inFuture = date => date && date >= today;
-    holds.filter(h => h.status === 'Confirmed Visit').forEach(h => {
-        const date = h.visit_date || h.visitDate;
-        if (inFuture(date)) upcoming.push({date, label:`Visit · ${lookupPropertyName(h.listing_id || h.dormId)}`, section:'visitations', icon:'fa-calendar-check'});
-    });
-    tenants.forEach(t => { if (inFuture(t.planned_end_date)) upcoming.push({date:t.planned_end_date,label:`Expected move-out · ${lookupPropertyName(t.listing_id)}`,section:'payments',icon:'fa-door-open'}); });
-    reservationRecords.filter(r => r.status === 'Approved').forEach(r => {
-        const date = r.move_in_date || r.moveIn;
-        if (inFuture(date)) upcoming.push({date,label:`Scheduled move-in · ${lookupPropertyName(r.listing_id || r.listingId)}`,section:'reservations',icon:'fa-key'});
-    });
-    upcoming.sort((a,b) => a.date.localeCompare(b.date));
-    const upcomingNode = document.getElementById('hbOverviewSchedules');
-    if (upcomingNode) upcomingNode.innerHTML = upcoming.length ? upcoming.slice(0,4).map(a => `<button type="button" onclick="switchAdminTab('${a.section}')" class="hb-overview-row"><i class="fa-solid ${a.icon}" aria-hidden="true"></i><span>${escHtml(a.label)}</span><small>${escHtml(a.date)}</small></button>`).join('') : '<p class="hb-overview-empty">No upcoming scheduled visits or moves.</p>';
-
-    const activity = [];
-    function addActivity(value, label, section, icon) {
-        const timestamp = String(value || '');
-        if (!/^\d{4}-\d{2}-\d{2}/.test(timestamp)) return;
-        activity.push({time:timestamp, label,section,icon});
+    const month = today.slice(0,7);
+    // Both segments refer to rent DUE this month, not money received during a
+    // different billing period. Cross-month collections are excluded from this bar.
+    const thisMonth = payments.filter(p=>String(p.dueDate||'').startsWith(month));
+    const due = thisMonth.reduce((n,p)=>n+Number(p.amount||0),0);
+    const paid = thisMonth.filter(p=>p.status==='Paid').reduce((n,p)=>n+Number(p.amount||0),0);
+    const unpaid = Math.max(0,due-paid);
+    const paidPct = due>0 ? Math.min(100,Math.max(0,paid/due*100)) : 0;
+    const set = (id,val) => { const n=document.getElementById(id); if(n)n.textContent=val; };
+    const monthLabel = new Intl.DateTimeFormat('en-PH',{month:'long',year:'numeric',timeZone:'Asia/Manila'}).format(new Date());
+    set('hbOverviewMonth',monthLabel);
+    set('ownerOverviewDate',monthLabel);
+    set('hbOverviewFinanceMonth',monthLabel);
+    set('statRevenue',formatPeso(tenantRecords.filter(t=>t.status==='Active').reduce((n,t)=>n+Number(t.monthly_rent||0),0)));
+    set('hbOverviewAllPaid',formatPeso(payments.filter(p=>p.status==='Paid').reduce((n,p)=>n+Number(p.amount||0),0)));
+    set('hbOverviewAllUnpaid',formatPeso(payments.filter(p=>p.status!=='Paid').reduce((n,p)=>n+Number(p.amount||0),0)));
+    set('hbOverviewFinanceRate',due ? `${paidPct.toFixed(0)}% collected` : 'No dues recorded');
+    set('hbOverviewDonutValue',`${pct}%`);
+    set('hbOverviewDueTotal',formatPeso(due));
+    set('hbOverviewPaidDetail',formatPeso(paid));
+    set('hbOverviewUnpaidDetail',formatPeso(unpaid));
+    const donut=document.getElementById('hbOverviewDonut');
+    if(donut){donut.style.setProperty('--hb-occupancy',`${pct}%`);donut.setAttribute('aria-label',`${pct}% of ${beds.length} beds marked occupied`);}
+    const bar=document.getElementById('hbOverviewPaidBar');
+    if(bar) bar.style.width=`${paidPct}%`;
+    const progress=document.getElementById('hbOverviewFinanceProgress');
+    if(progress){progress.setAttribute('aria-valuenow',String(Math.round(paidPct)));progress.setAttribute('aria-valuetext',due ? `${formatPeso(paid)} paid out of ${formatPeso(due)} due this month` : 'No recorded rent dues this month');}
+    set('hbOverviewFinanceNote',due ? 'The progress bar compares payments marked paid with dues scheduled for this month.' : 'No dues recorded for this month; the bar does not indicate a collection rate.');
+    const propertyBars=document.getElementById('hbOverviewPropertyBars');
+    if(propertyBars){
+        const rows=listings.map(d=>{
+            const slots=(d.rooms||[]).flatMap(r=>displayBedSlots(r));
+            const used=slots.filter(b=>b.status==='Occupied').length;
+            const rate=slots.length ? used/slots.length : 0;
+            return {d,used,total:slots.length,rate};
+        }).sort((a,b)=>b.rate-a.rate || b.used-a.used || String(a.d.title).localeCompare(String(b.d.title)));
+        propertyBars.innerHTML=rows.length ? rows.map(row=>`<div class="hb-overview-property-row">
+            <div><button type="button" class="hb-overview-property-link" onclick="openPrescriptiveTarget(${bedActionParams('listings','listing',row.d.id)})" title="Open ${escHtml(row.d.title)} in My Properties" aria-label="Open ${escHtml(row.d.title)} in My Properties">${escHtml(row.d.title)}</button><small>${row.used}/${row.total} occupied · ${(row.rate*100).toFixed(0)}%</small></div>
+            <div class="hb-overview-track"><span style="width:${(row.rate*100).toFixed(1)}%"></span></div></div>`).join('') :
+            '<p class="hb-overview-empty">No properties yet. Open My Properties to add one.</p>';
     }
-    holds.forEach(h => addActivity(h.created_at || h.timestamp, 'Visitation request received','visitations','fa-calendar-check'));
-    reservationRecords.forEach(r => addActivity(r.created_at || r.createdAt, 'Advance reservation request','reservations','fa-calendar-days'));
-    ownerConversations.forEach(c => addActivity(c.updated_at || c.updatedAt, 'Student conversation updated','chats','fa-comments'));
-    paymentView.filter(p => p.paidAt).forEach(p => addActivity(p.paidAt,'Payment marked paid','payments','fa-check-circle'));
-    activity.sort((a,b) => b.time.localeCompare(a.time));
-    const activityNode = document.getElementById('hbOverviewActivity');
-    if (activityNode) activityNode.innerHTML = activity.length ? activity.slice(0,4).map(a => `<button type="button" onclick="switchAdminTab('${a.section}')" class="hb-overview-row"><i class="fa-solid ${a.icon}" aria-hidden="true"></i><span>${escHtml(a.label)}</span><small>${escHtml(a.time.slice(0,10))}</small></button>`).join('') : '<p class="hb-overview-empty">No recent recorded activity.</p>';
+    hbOverviewRenderCalendar();
+    const holds=getOwnerHoldList();
+    const reservations=typeof hbAdvanceOwnerRecords !== 'undefined' ? hbAdvanceOwnerRecords : [];
+    const activity=[];
+    const addActivity=(raw,label,section,icon)=>{
+        const value=String(raw||'');if(!/^\d{4}-\d{2}-\d{2}/.test(value))return;
+        activity.push({time:value,label,section,icon});
+    };
+    holds.forEach(h=>addActivity(h.created_at||h.timestamp,`Visitation request · ${lookupPropertyName(h.listing_id || h.dormId)}`,'visitations','fa-calendar-check'));
+    reservations.forEach(r=>addActivity(r.created_at||r.createdAt,`Advance reservation · ${lookupPropertyName(r.listing_id || r.listingId)}`,'reservations','fa-calendar-days'));
+    ownerConversations.forEach(c=>addActivity(c.updated_at||c.updatedAt,`Student conversation · ${lookupPropertyName(c.listing_id || c.listingId)}`,'chats','fa-comments'));
+    payments.filter(p=>p.paidAt).forEach(p=>addActivity(p.paidAt,`Payment marked paid · ${p.tenantName || p.unitName}`,'payments','fa-check-circle'));
+    activity.sort((a,b)=>b.time.localeCompare(a.time));
+    const node=document.getElementById('hbOverviewActivity');
+    if(node)node.innerHTML=activity.length ? activity.slice(0,8).map(a=>`<button type="button" onclick="switchAdminTab('${a.section}')" class="hb-overview-row"><i class="fa-solid ${a.icon}" aria-hidden="true"></i><span>${escHtml(a.label)}</span><small>${escHtml(hbChatTimestamp(a.time))}</small></button>`).join('') : '<p class="hb-overview-empty">No recent recorded activity.</p>';
+    // Move recommendations to Overview and keep them independent of the Analytics filter.
+    const period=hbOverviewPrescriptivePeriod();
+    renderPrescriptiveAnalytics(period,listings,ownerConversations,holds,payments,hbOverviewPrescriptiveOccupancy(period,listings));
 }
 function analyticsKpi(label,value,detail) {
     return `<div class="rounded-xl border border-slate-200 p-4 bg-slate-50"><div class="text-xs uppercase tracking-wider font-bold text-slate-500">${escHtml(label)}</div>
@@ -2860,13 +3566,14 @@ async function openPrescriptiveTarget(tab, kind, id, roomName = '') {
             showToast('The referenced property is no longer in My Properties.', 'info');
             return;
         }
-        expandedOwnerListingId = id;
-        renderAdminListings();
-        const listing = [...document.querySelectorAll('#adminListingsContainer [data-hb-listing-id]')]
-            .find(node => node.dataset.hbListingId === String(id));
-        const room = roomName && listing ? [...listing.querySelectorAll('[data-hb-room-name]')]
-            .find(node => node.dataset.hbRoomName === String(roomName)) : null;
-        highlight(room || listing);
+        // Prescriptive Analytics links now open the same owner-only room modal
+        // rather than trying to expand a card inline.
+        const listingIndex = dormsData.findIndex(d => String(d.id) === String(id));
+        openOwnerRoomDetailsModal(listingIndex);
+        if (roomName) {
+            const roomIndex = dormsData[listingIndex].rooms.findIndex(r => r.name === roomName);
+            if (roomIndex >= 0) selectOwnerRoomModalRoom(roomIndex);
+        }
         return;
     }
     if (tab === 'chats' && kind === 'conversation') {
@@ -3024,7 +3731,6 @@ function renderPrescriptiveAnalytics(period, listings, chats, holds, payments, o
             <h5 class="font-bold text-slate-900 text-sm">${escHtml(item.title)}</h5>
             <p class="text-xs text-slate-600"><strong>Evidence:</strong> ${escHtml(item.evidence)}</p>
             <p class="text-xs text-slate-700"><strong>Do next:</strong> ${escHtml(item.action)}</p>
-            <p class="text-xs text-slate-600"><strong>Desired outcome:</strong> ${escHtml(item.outcome)}</p>
             <button type="button" onclick="openPrescriptiveTarget(${bedActionParams(item.tab,item.targetKind,item.targetId,item.roomName || '')})"
                 class="inline-flex items-center gap-2 rounded-lg border border-emerald-300 bg-white px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-700">
                 ${escHtml(item.buttonLabel)} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
@@ -3049,7 +3755,6 @@ function renderAnalytics() {
     const holds=getOwnerHoldList();
     if(!period.valid){
         if(rows) rows.innerHTML='<tr><td colspan="6" class="p-4 text-amber-700">Select a valid month range (From must be before or equal to To).</td></tr>';
-        renderPrescriptiveAnalytics(period, listings, chats, holds, [], []);
         reportCharts.forEach(c=>c.destroy());reportCharts=[];
         return;
     }
@@ -3082,7 +3787,6 @@ function renderAnalytics() {
         }
         return totalBeds && tenantRecords.length ? Math.round(Math.min(100,occupiedDays/(totalBeds*days)*1000))/10 : null;
     });
-    renderPrescriptiveAnalytics(period, listings, chats, holds, payments, occupancySeries);
     if(rows)rows.innerHTML=listings.map(d=>`<tr class="border-b border-slate-100">
         <td class="p-2 font-semibold">${escHtml(d.title)}</td>
         <td class="p-2">${d.rooms.length}</td>
@@ -3112,6 +3816,12 @@ function renderAnalytics() {
 
 function closeModal(modalId) {
     document.getElementById(modalId).classList.add('hidden');
+    if (modalId === 'hbCalendarOwnerModal') hbOwnerCalendarReturn = null;
+    // Closing/saving/cancelling a form ends its Back navigation context.
+    if (hbOwnerManagementReturn?.modal === modalId) {
+        hbOwnerManagementReturn = null;
+        syncOwnerManagementBackButtons();
+    }
 }
 
 function showToast(msg, type = 'info') {

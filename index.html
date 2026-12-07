@@ -25,6 +25,97 @@
     <script src="js/tailwind-config.js"></script>
 
     <link rel="stylesheet" href="css/styles.css">
+
+<style>
+/* HOMEBOUND in-page confirmation; appears above any owner/student modal. */
+#hbConfirmOverlay[hidden] { display: none !important; }
+#hbConfirmOverlay { position: fixed; inset: 0; z-index: 10000; padding: 20px;
+  display: flex; align-items: center; justify-content: center; background: rgba(15, 23, 42, .58);
+  backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+#hbConfirmPanel { background: #fff; border: 1px solid #e2e8f0; border-radius: 20px;
+  width: min(100%, 430px); padding: 25px; box-shadow: 0 24px 70px rgba(15,23,42,.32);
+  max-height: min(90vh, 760px); overflow-y: auto; color: #0f172a; }
+#hbConfirmPanel .hb-confirm-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+#hbConfirmPanel .hb-confirm-icon { display: flex; align-items: center; justify-content: center;
+  width: 50px; height: 50px; border-radius: 15px; background: #fee2e2; color: #dc2626; font-size: 21px; }
+#hbConfirmPanel[data-tone="neutral"] .hb-confirm-icon,
+#hbConfirmPanel[data-tone="warning"] .hb-confirm-icon { background: #dbeafe; color: #1d4ed8; }
+#hbConfirmPanel .hb-confirm-x { display: flex; align-items: center; justify-content: center;
+  width: 34px; height: 34px; border-radius: 9px; color: #64748b; background: transparent; cursor: pointer; }
+#hbConfirmPanel .hb-confirm-x:hover { background: #f1f5f9; color: #0f172a; }
+#hbConfirmPanel h2 { font-size: 19px; font-weight: 800; margin: 18px 0 8px; line-height: 1.3; }
+#hbConfirmPanel .hb-confirm-message { color: #475569; line-height: 1.6; font-size: 13px;
+  white-space: pre-line; overflow-wrap: anywhere; max-height: 35vh; overflow-y: auto; }
+#hbConfirmPanel .hb-confirm-buttons { margin-top: 23px; display: flex; gap: 10px; justify-content: flex-end; }
+#hbConfirmPanel .hb-confirm-buttons button { min-height: 41px; border-radius: 10px;
+  padding: 10px 19px; font-size: 13px; font-weight: 750; cursor: pointer; }
+#hbConfirmCancel { background: #fff; color: #334155; border: 1px solid #cbd5e1; }
+#hbConfirmCancel:hover { background: #f8fafc; }
+#hbConfirmProceed { background: #dc2626; color: #fff; border: 1px solid #dc2626; }
+#hbConfirmProceed:hover { background: #b91c1c; }
+#hbConfirmPanel[data-tone="neutral"] #hbConfirmProceed,
+#hbConfirmPanel[data-tone="warning"] #hbConfirmProceed { background: #1e3a5f; border-color: #1e3a5f; }
+#hbConfirmPanel[data-tone="neutral"] #hbConfirmProceed:hover,
+#hbConfirmPanel[data-tone="warning"] #hbConfirmProceed:hover { background: #0f2744; }
+#hbConfirmPanel button:focus-visible { outline: 3px solid #86efac; outline-offset: 3px; }
+@media (max-width: 460px) { #hbConfirmPanel { padding: 20px; }
+  #hbConfirmPanel .hb-confirm-buttons { flex-direction: column-reverse; }
+  #hbConfirmPanel .hb-confirm-buttons button { width: 100%; } }
+
+/* HOMEBOUND landlord Reservations only: deliberate three-column, equal-height cards. */
+#tabContentReservations.hb-resv-workspace {color:#0f172a;}
+#tabContentReservations .hb-resv-overview {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;}
+#tabContentReservations .hb-resv-overview-heading {display:flex;align-items:center;gap:12px;min-width:0;}
+#tabContentReservations .hb-resv-overview-icon {display:grid;place-items:center;flex:0 0 auto;width:44px;height:44px;border-radius:13px;background:#dcfce7;color:#15803d;font-size:19px;}
+#tabContentReservations .hb-resv-overview h3 {font-size:18px;font-weight:800;letter-spacing:-.025em;line-height:1.3;}
+#tabContentReservations .hb-resv-overview p {font-size:12px;color:#64748b;margin-top:3px;line-height:1.5;}
+#tabContentReservations .hb-resv-refresh {display:inline-flex;gap:8px;align-items:center;justify-content:center;border:1px solid #cbd5e1;background:#fff;color:#334155;border-radius:10px;padding:9px 13px;font-weight:700;font-size:12px;transition:background .18s,border-color .18s;}
+#tabContentReservations .hb-resv-refresh:hover {background:#f0fdf4;border-color:#86efac;}
+#tabContentReservations .hb-resv-section {background:#fff;border:1px solid #dce5e7;border-radius:18px;padding:18px;box-shadow:0 5px 22px rgba(15,23,42,.045);min-width:0;}
+#tabContentReservations .hb-resv-section-head {display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:17px;padding-bottom:15px;border-bottom:1px solid #e8edf1;}
+#tabContentReservations .hb-resv-section-heading {display:flex;align-items:center;gap:11px;min-width:0;}
+#tabContentReservations .hb-resv-section-icon {width:39px;height:39px;border-radius:12px;display:grid;place-items:center;flex:0 0 auto;background:#ecfdf5;color:#15803d;font-size:15px;}
+#tabContentReservations .hb-resv-heading-line {display:flex;align-items:center;flex-wrap:wrap;gap:9px;}
+#tabContentReservations .hb-resv-heading-line h4 {font-size:15px;font-weight:800;letter-spacing:-.02em;}
+#tabContentReservations .hb-resv-section-heading p {font-size:11px;color:#64748b;margin-top:3px;line-height:1.4;}
+#tabContentReservations .hb-resv-count {display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:24px;padding:0 8px;border:1px solid #cbd5e1;color:#334155;border-radius:999px;background:#fff;font-size:11px;font-weight:800;}
+#tabContentReservations .hb-resv-head-note {color:#64748b;display:inline-flex;align-items:center;gap:7px;font-size:11px;font-weight:650;}
+#tabContentReservations .hb-resv-filter {display:inline-flex;align-items:center;gap:9px;flex-wrap:wrap;font-size:12px;font-weight:700;color:#475569;}
+#tabContentReservations .hb-resv-filter>i {color:#15803d;}
+#tabContentReservations .hb-resv-filter select {appearance:auto;max-width:190px;padding:9px 13px;border-radius:10px;background:#fff;border:1px solid #cbd5e1;color:#0f172a;min-width:128px;outline-offset:2px;font-size:12px;font-weight:650;}
+#tabContentReservations .hb-resv-filter select:focus-visible {outline:2px solid #16a34a;border-color:#16a34a;}
+#tabContentReservations .hb-resv-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:1fr;align-items:stretch;gap:14px;min-width:0;}
+#tabContentReservations .hb-resv-card {display:flex;flex-direction:column;height:100%;min-height:265px;min-width:0;border:1px solid #e2e8f0;border-radius:15px;background:#fff;padding:16px;box-shadow:0 2px 9px rgba(15,23,42,.035);transition:border-color .18s,box-shadow .18s;}
+#tabContentReservations .hb-resv-card:hover {border-color:#b5d4c2;box-shadow:0 7px 20px rgba(15,23,42,.08);}
+#tabContentReservations .hb-resv-card-top {display:flex;align-items:flex-start;gap:10px;min-width:0;border-bottom:1px solid #edf2f5;padding-bottom:13px;}
+#tabContentReservations .hb-resv-person-icon {display:grid;place-items:center;flex:0 0 auto;width:34px;height:34px;border-radius:10px;background:#ecfdf5;color:#15803d;font-size:14px;}
+#tabContentReservations .hb-resv-person {flex:1;min-width:0;overflow-wrap:anywhere;}
+#tabContentReservations .hb-resv-person strong {display:block;font-size:13px;font-weight:800;line-height:1.45;}
+#tabContentReservations .hb-resv-person small {display:block;margin-top:2px;font-size:10px;line-height:1.3;color:#64748b;overflow-wrap:anywhere;}
+#tabContentReservations .hb-resv-status {display:inline-flex;flex:0 0 auto;align-items:center;justify-content:center;max-width:46%;min-height:26px;border:1px solid #cbd5e1;border-radius:999px;padding:4px 8px;background:#fff;color:#475569;font-size:10px;line-height:1.3;font-weight:700;text-align:center;overflow-wrap:anywhere;}
+#tabContentReservations .hb-resv-card-info {display:flex;flex:1;flex-direction:column;gap:10px;padding:14px 0 13px;min-width:0;}
+#tabContentReservations .hb-resv-info-row {display:flex;gap:9px;align-items:flex-start;min-width:0;color:#475569;font-size:11px;line-height:1.5;}
+#tabContentReservations .hb-resv-info-row>i {flex:0 0 auto;color:#15803d;width:14px;text-align:center;margin-top:2px;}
+#tabContentReservations .hb-resv-info-row>span {min-width:0;overflow-wrap:anywhere;}
+#tabContentReservations .hb-resv-info-row strong {color:#0f172a;font-weight:750;}
+#tabContentReservations .hb-resv-extra {font-size:10px;line-height:1.55;color:#475569;padding:8px 10px;border:1px solid #e2e8f0;border-radius:9px;background:#f8fafc;overflow-wrap:anywhere;}
+#tabContentReservations .hb-resv-card-bottom {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-top:1px solid #edf2f5;padding-top:11px;margin-top:auto;min-height:40px;}
+#tabContentReservations .hb-resv-action-label {font-size:10px;color:#94a3b8;font-weight:700;}
+#tabContentReservations .hb-resv-actions {display:flex;align-items:center;gap:7px;margin-left:auto;}
+#tabContentReservations .hb-resv-action {display:inline-grid;place-items:center;width:32px;height:32px;flex:0 0 auto;border:1px solid #cbd5e1;border-radius:9px;background:#fff;color:#334155;font-size:13px;transition:background .15s,border-color .15s,transform .15s;}
+#tabContentReservations .hb-resv-action:hover {background:#f1f5f9;transform:translateY(-1px);}
+#tabContentReservations .hb-resv-action:focus-visible {outline:2px solid #15803d;outline-offset:2px;}
+#tabContentReservations .hb-resv-action.is-approve {color:#15803d;border-color:#86efac;}
+#tabContentReservations .hb-resv-action.is-approve:hover {background:#f0fdf4;}
+#tabContentReservations .hb-resv-action.is-offer {color:#2563eb;border-color:#bfdbfe;}
+#tabContentReservations .hb-resv-action.is-offer:hover {background:#eff6ff;}
+#tabContentReservations .hb-resv-action.is-decline {color:#dc2626;border-color:#fecaca;}
+#tabContentReservations .hb-resv-action.is-decline:hover {background:#fff1f2;}
+#tabContentReservations .hb-resv-empty {grid-column:1/-1;display:flex;gap:9px;align-items:center;padding:16px;color:#64748b;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:12px;font-size:12px;min-height:66px;}
+@media (max-width:1080px) {#tabContentReservations .hb-resv-grid {grid-template-columns:repeat(2,minmax(0,1fr));}}
+@media (max-width:720px) {#tabContentReservations .hb-resv-grid {grid-template-columns:1fr;}#tabContentReservations .hb-resv-section {padding:14px;}#tabContentReservations .hb-resv-head-note {display:none;}}
+
+</style>
 </head>
 <body class="min-h-screen flex flex-col font-sans text-slate-800 antialiased selection:bg-brand-500 selection:text-white">
 
@@ -159,7 +250,7 @@
       <div class="hb-owner-brand"><i class="fa-solid fa-building-user" aria-hidden="true"></i><div><strong>Homebound</strong><small>OWNER WORKSPACE</small></div></div>
       <p class="hb-owner-nav-heading">MANAGEMENT</p>
       <nav class="hb-owner-navigation" aria-label="Owner dashboard sections">
-<button type="button" id="tabBtnOverview" class="admin-tab-btn hb-owner-nav-btn hb-owner-active" onclick="switchAdminTab('overview')" aria-current="page"><i class="fa-solid fa-layout-dashboard" aria-hidden="true"></i><span>Overview</span></button>
+<button type="button" id="tabBtnOverview" class="admin-tab-btn hb-owner-nav-btn hb-owner-active" onclick="switchAdminTab('overview')" aria-current="page"><i class="fa-solid fa-table-cells-large" aria-hidden="true"></i><span>Overview</span></button>
 <button type="button" id="tabBtnListings" class="admin-tab-btn hb-owner-nav-btn" onclick="switchAdminTab('listings')" aria-current="false"><i class="fa-solid fa-building" aria-hidden="true"></i><span>My Properties</span></button>
 <button type="button" id="tabBtnVisitations" class="admin-tab-btn hb-owner-nav-btn" onclick="switchAdminTab('visitations')" aria-current="false"><i class="fa-solid fa-calendar-check" aria-hidden="true"></i><span>Visitations</span><span id="badgeVisitCount" class="hb-owner-count">0</span></button>
 <button type="button" id="tabBtnReservations" class="admin-tab-btn hb-owner-nav-btn" onclick="switchAdminTab('reservations')" aria-current="false"><i class="fa-solid fa-calendar-days" aria-hidden="true"></i><span>Reservations</span><span id="badgeReservationCount" class="hb-owner-count">0</span></button>
@@ -188,58 +279,149 @@
 
       <section id="tabContentOverview" class="hb-owner-overview space-y-4" aria-label="Owner overview">
         <div class="hb-overview-section-head">
-          <div><h2>Overview</h2><p>Key property information and items needing your attention.</p></div>
-          <span id="hbOverviewMonth" class="hb-overview-month"></span>
+          <div><h2>Overview</h2><p>Occupancy, monthly finances, scheduled reminders and recent activity.</p></div>
+          <div class="hb-overview-top-controls">
+            <span id="hbOverviewMonth" class="hb-overview-month"></span>
+            <details id="hbOverviewFilter" class="hb-overview-filter">
+              <summary class="hb-overview-filter-button" aria-label="Customize visible Overview cards">
+                <i class="fa-solid fa-filter" aria-hidden="true"></i>
+                <span>Filter</span>
+                <i class="fa-solid fa-chevron-down hb-overview-filter-chevron" aria-hidden="true"></i>
+              </summary>
+              <div class="hb-overview-filter-menu" role="group" aria-label="Show or hide Overview cards">
+                <p class="hb-overview-filter-title">Show in Overview</p>
+                <p class="hb-overview-sort-description">Hold and drag the grip to rearrange cards. On a keyboard, focus the grip and press ↑ or ↓.</p>
+                <div id="hbOverviewOrderList" class="hb-overview-order-list" aria-label="Sort Overview cards">
+                  <div class="hb-overview-filter-item" data-hb-overview-item="occupancy">
+                    <label><input type="checkbox" data-hb-overview-toggle="occupancy" checked><span>Occupancy overview</span></label>
+                    <button type="button" class="hb-overview-drag-handle" data-hb-overview-drag
+                      aria-label="Reorder Occupancy overview: hold and drag, or use arrow keys"
+                      aria-keyshortcuts="ArrowUp ArrowDown" title="Hold and drag to sort">
+                      <i class="fa-solid fa-grip-vertical" aria-hidden="true"></i>
+                    </button>
+                  </div>
+                  <div class="hb-overview-filter-item" data-hb-overview-item="finance">
+                    <label><input type="checkbox" data-hb-overview-toggle="finance" checked><span>Monthly financial summary</span></label>
+                    <button type="button" class="hb-overview-drag-handle" data-hb-overview-drag
+                      aria-label="Reorder Monthly financial summary: hold and drag, or use arrow keys"
+                      aria-keyshortcuts="ArrowUp ArrowDown" title="Hold and drag to sort">
+                      <i class="fa-solid fa-grip-vertical" aria-hidden="true"></i>
+                    </button>
+                  </div>
+                  <div class="hb-overview-filter-item" data-hb-overview-item="schedules">
+                    <label><input type="checkbox" data-hb-overview-toggle="schedules" checked><span>Upcoming schedules</span></label>
+                    <button type="button" class="hb-overview-drag-handle" data-hb-overview-drag
+                      aria-label="Reorder Upcoming schedules: hold and drag, or use arrow keys"
+                      aria-keyshortcuts="ArrowUp ArrowDown" title="Hold and drag to sort">
+                      <i class="fa-solid fa-grip-vertical" aria-hidden="true"></i>
+                    </button>
+                  </div>
+                  <div class="hb-overview-filter-item" data-hb-overview-item="activity">
+                    <label><input type="checkbox" data-hb-overview-toggle="activity" checked><span>Recent activity</span></label>
+                    <button type="button" class="hb-overview-drag-handle" data-hb-overview-drag
+                      aria-label="Reorder Recent activity: hold and drag, or use arrow keys"
+                      aria-keyshortcuts="ArrowUp ArrowDown" title="Hold and drag to sort">
+                      <i class="fa-solid fa-grip-vertical" aria-hidden="true"></i>
+                    </button>
+                  </div>
+                  <div class="hb-overview-filter-item" data-hb-overview-item="demand">
+                    <label><input type="checkbox" data-hb-overview-toggle="demand" checked><span>Rental demand snapshot</span></label>
+                    <button type="button" class="hb-overview-drag-handle" data-hb-overview-drag
+                      aria-label="Reorder Rental demand snapshot: hold and drag, or use arrow keys"
+                      aria-keyshortcuts="ArrowUp ArrowDown" title="Hold and drag to sort">
+                      <i class="fa-solid fa-grip-vertical" aria-hidden="true"></i>
+                    </button>
+                  </div>
+                  <div class="hb-overview-filter-item" data-hb-overview-item="prescriptive">
+                    <label><input type="checkbox" data-hb-overview-toggle="prescriptive" checked><span>Prescriptive analytics</span></label>
+                    <button type="button" class="hb-overview-drag-handle" data-hb-overview-drag
+                      aria-label="Reorder Prescriptive analytics: hold and drag, or use arrow keys"
+                      aria-keyshortcuts="ArrowUp ArrowDown" title="Hold and drag to sort">
+                      <i class="fa-solid fa-grip-vertical" aria-hidden="true"></i>
+                    </button>
+                  </div>
+                </div>
+                <p id="hbOverviewSortStatus" class="hb-overview-sort-announcement" role="status" aria-live="polite" aria-atomic="true"></p>
+                <div class="hb-overview-filter-footer">
+                  <span id="hbOverviewSelectedCount" aria-live="polite">6 of 6 shown</span>
+                  <button type="button" id="hbOverviewShowAll">Show all</button>
+                </div>
+              </div>
+            </details>
+          </div>
         </div>
-        <div class="hb-overview-kpis" aria-label="Rental performance summary">
-          <div class="hb-overview-kpi"><span>Properties</span><strong id="hbOverviewProperties">—</strong><small>Managed listings</small></div>
-          <div class="hb-overview-kpi"><span>Active tenants</span><strong id="hbOverviewTenants">—</strong><small>Current agreements</small></div>
-          <div class="hb-overview-kpi"><span>Occupancy</span><strong id="hbOverviewOccupancy">—</strong><small>Occupied beds</small></div>
-          <div class="hb-overview-kpi"><span>Available beds</span><strong id="statOccupancy">—</strong><small>Of total capacity</small></div>
-          <div class="hb-overview-kpi"><span>Paid this month</span><strong id="hbOverviewPaid">—</strong><small>Recorded payments</small></div>
-          <div class="hb-overview-kpi"><span>Outstanding</span><strong id="hbOverviewOutstanding">—</strong><small>Unpaid rent due to date</small></div>
-        </div>
-        <div class="hb-overview-main-grid">
-          <section class="hb-overview-panel" aria-labelledby="hbOccupancyTitle">
+        <!-- Owner Overview: independent equal-width columns. Each card keeps its natural height. -->
+        <div class="hb-overview-flow" id="hbOverviewFlow" aria-label="Customizable property overview cards">
+          <div class="hb-overview-flow-column" data-hb-overview-column>
+            <section class="hb-overview-panel" data-hb-overview-card="occupancy" aria-labelledby="hbOccupancyTitle">
             <div class="hb-overview-panel-head"><h3 id="hbOccupancyTitle">Occupancy overview</h3><button type="button" onclick="switchAdminTab('listings')">View properties <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button></div>
             <div class="hb-overview-occupancy-body">
               <div class="hb-overview-donut" id="hbOverviewDonut" role="img" aria-label="Occupancy percentage"><div><strong id="hbOverviewDonutValue">—</strong><small>occupied</small></div></div>
-              <div id="hbOverviewPropertyBars" class="hb-overview-property-bars"><p class="hb-overview-empty">No property data yet.</p></div>
+              <div id="hbOverviewPropertyBars" class="hb-overview-property-bars" aria-label="Properties sorted by occupancy rate, highest first"><p class="hb-overview-empty">No property data yet.</p></div>
             </div>
+            <p class="hb-overview-fineprint">All managed properties, ordered from highest to lowest occupied-bed percentage.</p>
           </section>
-          <section class="hb-overview-panel" aria-labelledby="hbFinanceTitle">
-            <div class="hb-overview-panel-head"><h3 id="hbFinanceTitle">Monthly financial summary</h3><button type="button" onclick="switchAdminTab('payments')">Rent records <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button></div>
-            <p class="hb-overview-caption">Contracted monthly rent</p>
-            <strong id="statRevenue" class="hb-overview-finance-total">—</strong>
-            <div class="hb-overview-progress" role="img" aria-label="Paid versus outstanding rent"><span id="hbOverviewPaidBar"></span></div>
-            <div class="hb-overview-finance-split"><div><span>Paid this month</span><strong id="hbOverviewPaidDetail">—</strong></div><div><span>Unpaid dues to date</span><strong id="hbOverviewUnpaidDetail">—</strong></div></div>
-            <p class="hb-overview-fineprint">Based on recorded rent payments; no money is processed here.</p>
-          </section>
-        </div>
-        <div class="hb-overview-lower-grid">
-          <section class="hb-overview-panel" aria-labelledby="hbAttentionTitle">
-            <div class="hb-overview-panel-head"><h3 id="hbAttentionTitle">Attention required</h3></div>
-            <div id="hbOverviewAttention" class="hb-overview-rows"></div>
-          </section>
-          <section class="hb-overview-panel" aria-labelledby="hbSchedulesTitle">
-            <div class="hb-overview-panel-head"><h3 id="hbSchedulesTitle">Upcoming schedules</h3></div>
-            <div id="hbOverviewSchedules" class="hb-overview-rows"></div>
-          </section>
-          <section class="hb-overview-panel" aria-labelledby="hbActivityTitle">
+            <section class="hb-overview-panel" data-hb-overview-card="activity" aria-labelledby="hbActivityTitle">
             <div class="hb-overview-panel-head"><h3 id="hbActivityTitle">Recent activity</h3></div>
             <div id="hbOverviewActivity" class="hb-overview-rows"></div>
           </section>
-        </div>
-        <!-- Preserve legacy stat elements required by existing Homebound workflows. -->
-        <div class="hidden" aria-hidden="true"><span id="statPendingVisits">0</span><span id="statOverdueCount">0</span><span id="statActiveHolds">0</span></div>
-        <section class="hb-owner-overview-actions" aria-label="Quick actions">
-          <div><h2>Quick actions</h2><p>Open a workspace to continue managing your rentals.</p></div>
-          <div class="hb-owner-shortcuts">
-            <button type="button" onclick="switchAdminTab('payments')"><i class="fa-solid fa-receipt" aria-hidden="true"></i> Rent records</button>
-            <button type="button" onclick="switchAdminTab('announcements')"><i class="fa-solid fa-bullhorn" aria-hidden="true"></i> Announcements</button>
-            <button type="button" onclick="switchAdminTab('analytics')"><i class="fa-solid fa-chart-line" aria-hidden="true"></i> View analytics</button>
+          <section id="overviewPrescriptiveSection" class="hb-overview-panel hb-overview-prescriptive" data-hb-overview-card="prescriptive" aria-labelledby="overviewPrescriptiveTitle">
+            <div class="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h4 id="overviewPrescriptiveTitle" class="text-base font-bold text-slate-900">Prescriptive analytics</h4>
+                <p class="text-xs text-slate-500 mt-1">What should we do next? Suggested actions based on the last 12 months of records and upcoming schedules.</p>
+              </div>
+              <span class="text-[11px] text-emerald-700 font-semibold">Action recommendations</span>
+            </div>
+            <div id="analyticsPrescriptiveRecommendations" aria-live="polite" class="grid grid-cols-1 xl:grid-cols-3 gap-3 mt-3">
+              <p class="text-xs text-slate-500">Loading recommendations from recorded data…</p>
+            </div>
+            <p class="text-[11px] text-slate-500 mt-3">Suggestions support decisions; outcomes are not guaranteed. No changes are made automatically.</p>
+          </section>
           </div>
-        </section>
+          <div class="hb-overview-flow-column" data-hb-overview-column>
+            <section class="hb-overview-panel" data-hb-overview-card="finance" aria-labelledby="hbFinanceTitle">
+            <div class="hb-overview-panel-head"><h3 id="hbFinanceTitle">Monthly financial summary</h3><button type="button" onclick="switchAdminTab('payments')">Rent records <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button></div>
+            <div class="hb-finance-period"><i class="fa-regular fa-calendar" aria-hidden="true"></i><span id="hbOverviewFinanceMonth">Current month</span></div>
+            <div class="hb-finance-primary">
+              <div><span class="hb-overview-caption">Due this month</span><strong id="hbOverviewDueTotal" class="hb-overview-finance-total">—</strong></div>
+              <span id="hbOverviewFinanceRate" class="hb-finance-rate" aria-label="Monthly collection rate">—</span>
+            </div>
+            <div class="hb-overview-progress" id="hbOverviewFinanceProgress" role="progressbar" aria-label="Share of this month's scheduled rent dues marked paid" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="hbOverviewPaidBar"></span></div>
+            <div class="hb-finance-monthly-detail">
+              <div><span>Collected this month</span><strong id="hbOverviewPaidDetail">—</strong></div>
+              <div><span>Unpaid this month</span><strong id="hbOverviewUnpaidDetail">—</strong></div>
+            </div>
+          </section>
+            <section class="hb-overview-panel hb-overview-demand" data-hb-overview-card="demand" aria-labelledby="hbDemandTitle">
+              <div class="hb-overview-panel-head"><h3 id="hbDemandTitle">Rental Demand Snapshot</h3></div>
+              <p class="hb-demand-subtitle">Most inquired-about properties this month</p>
+              <div id="hbOverviewDemandBars" class="hb-demand-list" aria-live="polite" aria-label="Top three properties by student inquiries this month">
+                <p class="hb-overview-empty">Loading recorded student inquiries…</p>
+              </div>
+              <p class="hb-overview-fineprint hb-demand-note">Counts student-sent chat messages this month, not page views.</p>
+            </section>
+            <section class="hb-overview-panel" data-hb-overview-card="schedules" aria-labelledby="hbSchedulesTitle">
+            <div class="hb-overview-panel-head"><h3 id="hbSchedulesTitle">Upcoming schedules</h3><span class="hb-overview-calendar-legend"><i class="fa-solid fa-bell" aria-hidden="true"></i> Reminder</span></div>
+            <div class="hb-overview-calendar-head">
+              <button type="button" onclick="hbOverviewChangeMonth(-1)" aria-label="Previous month" title="Previous month"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i></button>
+              <strong id="hbOverviewCalendarHeading" aria-live="polite">—</strong>
+              <button type="button" onclick="hbOverviewChangeMonth(1)" aria-label="Next month" title="Next month"><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button>
+            </div>
+            <div id="hbOverviewCalendarGrid" class="hb-overview-calendar-grid" aria-label="Monthly calendar with reminders"></div>
+            <div class="hb-overview-calendar-events" aria-live="polite">
+              <h4 id="hbOverviewSelectedDayHeading">Choose a day</h4>
+              <div id="hbOverviewSchedules" class="hb-overview-rows"><p class="hb-overview-empty">Choose a day to view reminders.</p></div>
+            </div>
+          </section>
+          </div>
+        </div>
+        <div id="hbOverviewEmptyState" class="hb-overview-filter-empty" hidden>
+          <i class="fa-regular fa-eye-slash" aria-hidden="true"></i>
+          <p>No Overview cards selected. Use <strong>Filter</strong> above to choose what you want to see.</p>
+        </div>
+        <!-- Existing functions still write to these hidden legacy statistics. -->
+        <div class="hidden" aria-hidden="true"><span id="statOccupancy">—</span><span id="statPendingVisits">0</span><span id="statOverdueCount">0</span><span id="statActiveHolds">0</span></div>
       </section>
       <div id="hbOwnerWorkspaceContent" class="hidden hb-owner-workspace bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <!-- Tab 1: Visitations & Holds -->
@@ -270,10 +452,67 @@
             </div>
         </div>
 
-        <!-- Reservations are reviewed separately from visitation holds. -->
-        <div id="tabContentReservations" class="hidden p-6 space-y-4">
-          <div class="flex items-center justify-between gap-2"><div><h3 class="font-bold text-slate-900">Advance Reservations</h3><p class="text-xs text-slate-500">Review dates and rent terms. Visits are managed separately.</p></div><button type="button" class="simple-icon-btn" onclick="loadAdvanceReservations()" title="Refresh reservations" aria-label="Refresh reservations"><i class="fa-solid fa-rotate"></i></button></div>
-          <div class="space-y-2" id="advanceOwnerList"><p class="text-xs text-slate-500">No advance requests.</p></div>
+        <!-- Reservations ONLY: a distinct Pending queue above filtered reviewed history. -->
+        <div id="tabContentReservations" class="hidden hb-resv-workspace p-4 sm:p-6 space-y-5">
+          <header class="hb-resv-overview">
+            <div class="hb-resv-overview-heading">
+              <div class="hb-resv-overview-icon" aria-hidden="true"><i class="fa-solid fa-calendar-days"></i></div>
+              <div>
+                <h3>Advance Reservations</h3>
+                <p>Review student rental requests and manage reservation history.</p>
+              </div>
+            </div>
+            <button type="button" class="hb-resv-refresh" onclick="loadAdvanceReservations()" title="Refresh reservations" aria-label="Refresh reservations">
+              <i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i><span>Refresh</span>
+            </button>
+          </header>
+
+          <section class="hb-resv-section" aria-labelledby="hbReservationsPendingTitle">
+            <div class="hb-resv-section-head">
+              <div class="hb-resv-section-heading">
+                <span class="hb-resv-section-icon" aria-hidden="true"><i class="fa-solid fa-clock"></i></span>
+                <div>
+                  <div class="hb-resv-heading-line">
+                    <h4 id="hbReservationsPendingTitle">Pending Approvals</h4>
+                    <span id="hbReservationsPendingTotal" class="hb-resv-count" aria-live="polite">0</span>
+                  </div>
+                  <p>Requests awaiting your decision.</p>
+                </div>
+              </div>
+              <span class="hb-resv-head-note"><i class="fa-regular fa-bell" aria-hidden="true"></i> Needs review</span>
+            </div>
+            <div id="advanceOwnerPendingList" class="hb-resv-grid" aria-live="polite">
+              <p class="hb-resv-empty">Loading pending reservations…</p>
+            </div>
+          </section>
+
+          <section class="hb-resv-section" aria-labelledby="hbReservationsHistoryTitle">
+            <div class="hb-resv-section-head">
+              <div class="hb-resv-section-heading">
+                <span class="hb-resv-section-icon" aria-hidden="true"><i class="fa-solid fa-box-archive"></i></span>
+                <div>
+                  <div class="hb-resv-heading-line">
+                    <h4 id="hbReservationsHistoryTitle">Reservation History</h4>
+                    <span id="hbReservationsHistoryTotal" class="hb-resv-count" aria-live="polite">0</span>
+                  </div>
+                  <p>Approved reservations first, followed by other reviewed requests.</p>
+                </div>
+              </div>
+              <label for="hbReservationHistoryFilter" class="hb-resv-filter">
+                <i class="fa-solid fa-filter" aria-hidden="true"></i>
+                <span>Filter</span>
+                <select id="hbReservationHistoryFilter" onchange="hbSetReservationHistoryFilter(this.value)" aria-label="Filter reservation history by status">
+                  <option value="all">All</option>
+                  <option value="approved">Approved</option>
+                  <option value="declined">Declined</option>
+                  <option value="cancelled">Cancelled</option>
+                </select>
+              </label>
+            </div>
+            <div id="advanceOwnerList" class="hb-resv-grid" aria-live="polite">
+              <p class="hb-resv-empty">Loading reservation history…</p>
+            </div>
+          </section>
         </div>
         <!-- Tab 2: Tenant Register + Automatic Payment Tracker -->
         <div id="tabContentPayments" class="hidden p-6 space-y-5">
@@ -333,11 +572,20 @@
 
         <!-- Tab 3: Listing Management -->
         <div id="tabContentListings" class="hidden p-6 space-y-4">
-            <div class="flex flex-wrap justify-between items-center gap-3">
+            <div class="hb-properties-toolbar flex flex-wrap justify-between items-center gap-3">
                 <div><h3 class="font-bold text-slate-900 text-base">My Property Listings</h3><p class="text-xs text-slate-500 mt-1">Manage rooms, bed availability and property details.</p></div>
-                <button type="button" onclick="openNewListingModal()" class="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-brand-700"><i class="fa-solid fa-plus" aria-hidden="true"></i> Add Property</button>
+                <div class="hb-properties-toolbar-actions">
+                    <label class="hb-properties-search" for="hbOwnerPropertySearch">
+                        <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+                        <input id="hbOwnerPropertySearch" type="search" autocomplete="off"
+                            placeholder="Search property name, location or type..."
+                            aria-label="Search your properties" oninput="filterOwnerPropertyCards()">
+                    </label>
+                    <button type="button" onclick="openNewListingModal()" class="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-brand-700"><i class="fa-solid fa-plus" aria-hidden="true"></i> Add Property</button>
+                </div>
             </div>
-            <div id="adminListingsContainer" class="flex flex-col gap-3">
+            <p id="hbOwnerPropertySearchStatus" class="hb-properties-search-status" role="status" aria-live="polite" hidden></p>
+            <div id="adminListingsContainer" class="hb-properties-three-column-grid">
                 <!-- Javascript Populated -->
             </div>
         </div>
@@ -394,20 +642,6 @@
           <p id="analyticsDateError" class="hidden text-xs text-rose-700" role="alert">Choose a valid month range (From must not be after To).</p>
           <p id="analyticsSource" class="text-xs text-slate-500"></p>
           <p id="analyticsChartNotice" class="hidden rounded-lg bg-amber-50 border border-amber-200 text-amber-900 p-3 text-xs">Chart library unavailable. Summary figures and month-by-month tables remain available. Check your internet connection to display charts.</p>
-          <!-- Owner-only prescriptive analytics: recommendations based on recorded outcomes. -->
-          <section id="analyticsPrescriptiveSection" class="analytics-panel" aria-labelledby="analyticsPrescriptiveTitle">
-            <div class="flex flex-wrap items-start justify-between gap-2">
-              <div>
-                <h4 id="analyticsPrescriptiveTitle" class="text-base font-bold text-slate-900">Prescriptive analytics</h4>
-                <p class="text-xs text-slate-500 mt-1">What should we do next? Suggested actions based on your recorded results.</p>
-              </div>
-              <span class="text-[11px] text-emerald-700 font-semibold">Action recommendations</span>
-            </div>
-            <div id="analyticsPrescriptiveRecommendations" aria-live="polite" class="grid grid-cols-1 xl:grid-cols-3 gap-3 mt-3">
-              <p class="text-xs text-slate-500">Loading recommendations from recorded data…</p>
-            </div>
-            <p class="text-[11px] text-slate-500 mt-3">Suggestions support decisions; outcomes are not guaranteed. No changes are made automatically.</p>
-          </section>
           <div data-analytics-view="demand" class="analytics-view grid grid-cols-1 lg:grid-cols-2 gap-3">
             <div class="analytics-panel"><h4>Student inquiries by month</h4><p>Month and year, from recorded conversations</p><div class="h-64"><canvas id="chartSeasonalInflux"></canvas></div></div>
             <div class="analytics-panel"><h4>Income received by property</h4><p>Verified payments marked paid in the selected period</p><div class="h-64"><canvas id="chartIncomePerProperty"></canvas></div></div>
@@ -810,8 +1044,8 @@
                     <input id="tenantFullName" class="input-editor" required minlength="2" maxlength="150" autocomplete="name" placeholder="e.g., Ana Dela Cruz"></label>
                 <label class="font-semibold">Mobile Number <span class="required-mark">*</span>
                     <input id="tenantPhone" type="tel" class="input-editor" required minlength="7" maxlength="35" autocomplete="tel" placeholder="09xxxxxxxxx"></label>
-                <label class="font-semibold">Email (optional)
-                    <input id="tenantEmail" type="email" class="input-editor" maxlength="250" autocomplete="email"></label>
+                <label class="font-semibold">Email <span class="required-mark">*</span>
+                    <input id="tenantEmail" type="email" class="input-editor" required maxlength="250" autocomplete="email"></label>
                 <label class="font-semibold">Move-in Date <span class="required-mark">*</span>
                     <input id="tenantMoveIn" type="date" class="input-editor" required></label>
                 <label class="font-semibold">Expected move-out (last occupied day) <span class="required-mark">*</span><input id="tenantPlannedEnd" type="date" required class="input-editor"><span class="block text-[11px] font-normal text-slate-500 mt-1">Estimated date only. Ending the tenancy remains a separate owner action.</span></label>
@@ -861,11 +1095,11 @@
         <label class="font-semibold">Owner / Contact Name <span class="required-mark">*</span><input id="listingOwner" class="input-editor" required></label>
         <label class="font-semibold">Contact Phone <span class="required-mark">*</span><input id="listingPhone" type="tel" class="input-editor" required minlength="7" maxlength="35" autocomplete="tel" placeholder="09xxxxxxxxx"></label>
         <label class="sm:col-span-2 font-semibold">Additional Property Notes (optional)<textarea id="listingNote" class="input-editor" rows="2" maxlength="1000" placeholder="House rules, transport links, utility details, visiting instructions..."></textarea></label>
-        <div class="sm:col-span-2"><label class="font-semibold">Property Main Photo</label>
-          <div id="listingMainDrop" class="image-dropzone mt-2" ondragover="event.preventDefault()" ondrop="handleImageDrop(event, 'listingMainDrop')">
+        <div class="sm:col-span-2"><label class="font-semibold" id="listingMainPhotoLabel">Property Main Photo <span class="required-mark">*</span></label>
+          <div id="listingMainDrop" class="image-dropzone mt-2" role="group" aria-labelledby="listingMainPhotoLabel" aria-describedby="listingMainPhotoHelp" aria-required="true" ondragover="event.preventDefault()" ondrop="handleImageDrop(event, 'listingMainDrop')">
             <i class="fa-solid fa-cloud-arrow-up text-xl text-brand-600"></i>
             <p class="font-semibold mt-1">Drag an image file from your computer here, or choose a file</p>
-            <p class="text-[11px] text-slate-500">JPG, PNG or WEBP (maximum 5 MB). Photo uploads occur when you save the listing.</p>
+            <p id="listingMainPhotoHelp" class="text-[11px] text-slate-500">Required when adding a property: upload at least one main photo (JPG, PNG or WEBP, maximum 5 MB). Photo uploads occur when you save. Existing photos are retained when editing.</p>
             <input class="image-file-input mt-2" type="file" accept="image/jpeg,image/png,image/webp" onchange="handleImageSelection(event,'listingMainDrop')">
             <div class="image-previews mt-2 flex flex-wrap gap-2"></div>
           </div>
@@ -959,6 +1193,26 @@
   <p class="text-xs text-slate-500">Expected move-out dates are set when assigning a tenant. The landlord must confirm the actual move-out before the bed is released.</p>
  </div>
 </div>
+
+<!-- HOMEBOUND site-native confirmation: replaces browser window.confirm popups. -->
+<div id="hbConfirmOverlay" hidden role="presentation">
+  <div id="hbConfirmPanel" role="alertdialog" aria-modal="true" aria-labelledby="hbConfirmTitle"
+    aria-describedby="hbConfirmMessage" data-tone="danger" tabindex="-1">
+    <div class="hb-confirm-top">
+      <div class="hb-confirm-icon" aria-hidden="true"><i id="hbConfirmIcon" class="fa-solid fa-trash-can"></i></div>
+      <button type="button" class="hb-confirm-x" id="hbConfirmClose" aria-label="Close confirmation">
+        <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+      </button>
+    </div>
+    <h2 id="hbConfirmTitle">Confirm action</h2>
+    <p id="hbConfirmMessage" class="hb-confirm-message"></p>
+    <div class="hb-confirm-buttons">
+      <button type="button" id="hbConfirmCancel">Cancel</button>
+      <button type="button" id="hbConfirmProceed">Delete</button>
+    </div>
+  </div>
+</div>
+
 <!-- Keep script order: SDK, settings, sample data, database service, application. -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="js/config.js"></script>
@@ -967,6 +1221,7 @@
 <script src="js/app.js"></script>
 <script src="js/homebound-extras.js"></script>
 <script src="js/homebound-calendar.js"></script>
+<script src="js/owner-overview-preferences.js"></script>
 
 </body>
 </html>

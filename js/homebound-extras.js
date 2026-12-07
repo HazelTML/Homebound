@@ -14,9 +14,28 @@ let hbDemoAdvance = [];
 let hbDemoAnnouncements = [];
 let hbForecastChart = null;
 const HB_ADVANCE_KEY = 'homebound-advance-requests-v1';
+// Reservation state colors: orange = pending, red = declined, green = approved.
+function hbReservationColors(status) {
+    if (['Approved','Fulfilled'].includes(status)) return {bg:'#f0fdf4', border:'#86efac', text:'#166534', className:'text-green-700 bg-green-50 border-green-200'};
+    if (['Declined','Cancelled'].includes(status)) return {bg:'#fff1f2', border:'#fda4af', text:'#be123c', className:'text-rose-700 bg-rose-50 border-rose-200'};
+    return {bg:'#fffbeb', border:'#fcd34d', text:'#92400e', className:'text-amber-800 bg-amber-50 border-amber-200'};
+}
+const HB_DEMO_ADVANCE_HISTORY_KEY = 'homebound-demo-advance-records-v1';
+function hbLoadDemoAdvance() {
+    if (HomeboundStore.configured) return [];
+    try {const list=JSON.parse(localStorage.getItem(HB_DEMO_ADVANCE_HISTORY_KEY)||'[]');return Array.isArray(list)?list:[];}
+    catch (_){return [];}
+}
+function hbSaveDemoAdvance() {
+    if (HomeboundStore.configured) return;
+    try {localStorage.setItem(HB_DEMO_ADVANCE_HISTORY_KEY,JSON.stringify(hbDemoAdvance));}
+    catch(e){console.warn('Could not persist preview reservation history:',e);}
+}
 const HB_GEOCODE_URL = 'https://photon.komoot.io/api/';
 
 function initializeHomeboundExtras() {
+    hbDemoAdvance = hbLoadDemoAdvance();
+    hbInstallStudentFormBackIcons();
     // A private tenant updates link may be opened without landlord authentication.
     const token = new URLSearchParams(location.search).get('tenant-updates');
     if (token && /^[0-9a-f-]{36}$/i.test(token)) {
@@ -32,6 +51,55 @@ function initializeHomeboundExtras() {
     setInterval(refreshStudentAdvanceStatuses, 30000);
     document.getElementById('holdVisitTime')?.addEventListener('input', syncHourlyVisitSlotStyles);
     setInterval(() => { if (!document.getElementById('modalPreHoldForm')?.classList.contains('hidden')) void refreshVisitSlotAvailability(); }, 12000);
+}
+
+// An icon-only Back control belongs only on these two nested STUDENT forms.
+// The existing X still closes normally; Back returns to the selected room.
+function hbInstallStudentFormBackIcons() {
+    const forms = ['modalPreHoldForm', 'modalAdvanceReservation'];
+    for (const modalId of forms) {
+        const modal = document.getElementById(modalId);
+        if (!modal || modal.querySelector(`[data-hb-student-form-back="${modalId}"]`)) continue;
+
+        // Reuse the existing header X button's classes and icon sizing.
+        const closeButton = modal.querySelector(`button[onclick="closeModal('${modalId}')"]`);
+        if (!closeButton) continue;
+        const closeIcon = closeButton.querySelector('i');
+        const back = document.createElement('button');
+        back.type = 'button';
+        back.dataset.hbStudentFormBack = modalId;
+        back.className = closeButton.className;
+        back.setAttribute('aria-label', 'Return to room preview');
+        back.title = 'Return to room preview';
+        const arrow = document.createElement('i');
+        arrow.className = closeIcon
+            ? closeIcon.className.replace(/\bfa-xmark\b/, 'fa-arrow-left')
+            : 'fa-solid fa-arrow-left';
+        arrow.setAttribute('aria-hidden', 'true');
+        back.append(arrow);
+        back.addEventListener('click', () => hbBackToStudentRoom(modalId));
+
+        // Keep Back and X adjacent, without moving or changing the form itself.
+        const controls = document.createElement('div');
+        controls.className = 'ml-auto flex shrink-0 items-center gap-3';
+        closeButton.before(controls);
+        controls.append(back, closeButton);
+    }
+}
+
+function hbBackToStudentRoom(modalId) {
+    const form = document.getElementById(modalId);
+    if (!form || form.classList.contains('hidden')) return;
+    closeModal(modalId);
+
+    // Preserve the property and room selected before opening the form.
+    if (typeof activeDormViewing !== 'undefined' && activeDormViewing) {
+        const viewer = document.getElementById('modalBedspaceViewer');
+        if (!viewer) return;
+        renderRoomDetails();
+        renderRoomSelectorList();
+        viewer.classList.remove('hidden');
+    }
 }
 
 // Photon is a demo/public autocomplete endpoint. Keep typed addresses editable and
@@ -320,7 +388,7 @@ async function submitAdvanceReservation(event) {
              id:result.conversationId,token:payload.chatToken,seenOwnerIds:chat.seenOwnerIds||[]
           }));
         }
-        records.push({id:result.id,token:payload.token,listingId:listing.id,title:listing.title,
+        records.push({id:result.id,token:payload.token,listingId:listing.id,title:listing.title,createdAt:new Date().toISOString(),
             conversationId:result.conversationId||null,
             roomName:room.name,bedSlot:bed.id,moveIn:payload.moveIn,moveOut:payload.moveOut,status:'Pending'});
         if(!HomeboundStore.configured){
@@ -329,7 +397,9 @@ async function submitAdvanceReservation(event) {
           conversation.messages.push({id:crypto.randomUUID(),sender:'student',body:`Advance reservation requested: ${room.name}, ${bed.id} (move-in ${payload.moveIn}, move-out ${payload.moveOut}).`,created_at:new Date().toISOString()});
           const rec=records[records.length-1];rec.conversationId=conversation.id;
           localStorage.setItem('homebound-chat-'+listing.id,JSON.stringify({id:conversation.id,token:payload.chatToken,seenOwnerIds:[]}));
-          hbDemoAdvance.push({...payload,id:result.id,conversationId:conversation.id,status:'Pending'});
+          hbDemoAdvance.push({...payload,id:result.id,conversationId:conversation.id,status:'Pending',createdAt:new Date().toISOString()});
+          hbSaveDemoAdvance();
+          saveDemoConversations();
         }
         localStorage.setItem(HB_ADVANCE_KEY,JSON.stringify(records.slice(-30)));
         closeModal('modalAdvanceReservation');
@@ -353,8 +423,10 @@ function renderAdvanceChatStatuses() {
         const card=document.createElement('div');
         card.dataset.hbAdvanceNotice='true';
         card.className='hb-advance-chat-card';
+        const colors=hbReservationColors(record.status||'Pending');
+        card.style.backgroundColor=colors.bg;card.style.borderColor=colors.border;
         const heading=document.createElement('strong');
-        heading.className='block text-xs text-slate-900';
+        heading.className='block text-xs';heading.style.color=colors.text;
         heading.textContent=`Advance reservation · ${record.status || 'Pending'}`;
         const details=document.createElement('p');
         details.className='text-xs text-slate-600 mt-1';
@@ -376,6 +448,7 @@ function renderAdvanceChatStatuses() {
           card.append(actions);
         }
         card.append(heading,details,context);
+        if(record.createdAt || record.created_at){const time=document.createElement('time');time.dateTime=record.createdAt||record.created_at;time.className='block mt-2 text-[10px] text-slate-500';time.textContent='Requested '+hbChatTimestamp(time.dateTime);card.append(time);}
         box.append(card);
     }
     if(relevant.length) box.scrollTop=box.scrollHeight;
@@ -395,6 +468,7 @@ async function refreshStudentAdvanceStatuses() {
               if(data.move_in_date)r.moveIn=data.move_in_date;
               if(data.move_out_date)r.moveOut=data.move_out_date;
               if(data.conversation_id)r.conversationId=data.conversation_id;
+              if(!r.createdAt && data.created_at)r.createdAt=data.created_at;
             }
         }catch(err){ console.warn('Advance request status temporarily unavailable',err.message); }
     }
@@ -419,41 +493,129 @@ async function respondAdvanceOffer(id,accept) {
         else item.status='Declined';
         const c=demoConversations.find(c=>c.id===item.conversationId);
         c?.messages.push({id:crypto.randomUUID(),sender:'student',body:accept?'I accept the offered dates. Please review my updated request.':'I decline the offered dates.',created_at:new Date().toISOString()});
+        if(c){c.updatedAt=new Date().toISOString();saveDemoConversations();}
+        hbSaveDemoAdvance();
       }
       await refreshStudentAdvanceStatuses();await refreshStudentChat();
       showToast(accept?'New dates sent for owner review.':'Offer declined.','success');
     }catch(e){showToast(`Could not respond: ${e.message}`,'error');}
 }
+// The history filter affects only the lower section; it never hides pending approvals.
+let hbReservationHistoryFilter = 'all';
+function hbSetReservationHistoryFilter(value) {
+    const valid = ['all', 'approved', 'declined', 'cancelled'];
+    hbReservationHistoryFilter = valid.includes(value) ? value : 'all';
+    const select = document.getElementById('hbReservationHistoryFilter');
+    if (select) select.value = hbReservationHistoryFilter;
+    hbRenderOwnerReservations();
+}
+function hbReservationTime(record) {
+    const timestamp = record.created_at || record.createdAt || record.updated_at || record.updatedAt || '';
+    const time = Date.parse(timestamp);
+    return Number.isFinite(time) ? time : 0;
+}
+function hbReservationHistoryMatches(record) {
+    if (hbReservationHistoryFilter === 'all') return true;
+    const status = String(record.status || 'Pending').toLowerCase();
+    // Include descriptive cancellation variants without renaming saved status values.
+    return hbReservationHistoryFilter === 'cancelled'
+        ? status.startsWith('cancel')
+        : status === hbReservationHistoryFilter;
+}
+// Format only displayed reservation dates: retain ISO for backend validation.
+function hbReservationDisplayDate(raw) {
+    const text = String(raw ?? '');
+    const match = /^(\d{4})-(\d{2})-(\d{2})(?=$|T|\s)/.exec(text);
+    return match ? `${match[2]}/${match[3]}/${match[1]}` : text;
+}
+function hbReservationRow(r) {
+    const status = String(r.status || 'Pending');
+    const name = r.student_name || r.studentName || 'Student';
+    const email = r.student_email || r.studentEmail || '';
+    const phone = r.student_phone || r.studentPhone || '';
+    const listing = r.listing_id || r.listingId;
+    const room = r.room_name || r.roomName || 'Room not specified';
+    const slot = r.bed_slot || r.bedSlot || '';
+    const start = hbReservationDisplayDate(r.move_in_date || r.moveIn);
+    const end = hbReservationDisplayDate(r.move_out_date || r.moveOut);
+    const monthlyRent = r.monthly_rent || r.monthlyRent;
+    const dueDay = r.due_day || r.dueDay;
+    const id = escHtml(String(r.id));
+    let actions = '';
+    if (status === 'Pending' || status === 'Pending Approval') {
+        actions = `
+          <button type="button" class="hb-resv-action is-approve" title="Approve and set rent terms" aria-label="Approve and set rent terms" onclick="openReservationReview('${id}','Approved')"><i class="fa-solid fa-check" aria-hidden="true"></i></button>
+          <button type="button" class="hb-resv-action is-offer" title="Offer alternative dates" aria-label="Offer alternative dates" onclick="openReservationReview('${id}','Alternative Offered')"><i class="fa-solid fa-calendar-plus" aria-hidden="true"></i></button>
+          <button type="button" class="hb-resv-action is-decline" title="Decline reservation" aria-label="Decline reservation" onclick="reviewAdvanceReservation('${id}','Declined')"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>`;
+    } else if (status === 'Declined') {
+        actions = `<button type="button" class="hb-resv-action is-offer" title="Offer new dates" aria-label="Offer new dates" onclick="openReservationReview('${id}','Alternative Offered')"><i class="fa-solid fa-calendar-plus" aria-hidden="true"></i></button>`;
+    } else if (status === 'Approved' && !monthlyRent) {
+        actions = `<button type="button" class="hb-resv-action is-offer" title="Set missing rent terms" aria-label="Set missing rent terms" onclick="openReservationReview('${id}','Finalize Rent')"><i class="fa-solid fa-file-invoice-dollar" aria-hidden="true"></i></button>`;
+    } else if (status === 'Approved' && !r.activated_tenancy_id) {
+        actions = `<button type="button" class="hb-resv-action is-decline" title="Cancel reservation" aria-label="Cancel reservation" onclick="reviewAdvanceReservation('${id}','Cancelled')"><i class="fa-solid fa-ban" aria-hidden="true"></i></button>`;
+    }
+
+    return `<article class="hb-resv-card" data-reservation-status="${escHtml(status)}">
+      <div class="hb-resv-card-top">
+        <span class="hb-resv-person-icon" aria-hidden="true"><i class="fa-solid fa-user"></i></span>
+        <div class="hb-resv-person"><strong>${escHtml(name)}</strong><small>${email ? escHtml(email) : 'Student reservation'}</small></div>
+        <span class="hb-resv-status">${escHtml(status)}</span>
+      </div>
+      <div class="hb-resv-card-info">
+        <div class="hb-resv-info-row"><i class="fa-solid fa-building" aria-hidden="true"></i><span><strong>${escHtml(lookupPropertyName(listing))}</strong> · ${escHtml(room)}${slot ? ` / ${escHtml(slot)}` : ''}</span></div>
+        <div class="hb-resv-info-row"><i class="fa-regular fa-calendar-days" aria-hidden="true"></i><span>${escHtml(start || '—')} to ${escHtml(end || '—')} <span class="text-slate-400">(checkout)</span></span></div>
+        ${phone ? `<div class="hb-resv-info-row"><i class="fa-solid fa-phone" aria-hidden="true"></i><span>${escHtml(phone)}</span></div>` : ''}
+        ${r.activated_tenancy_id ? `<div class="hb-resv-extra"><i class="fa-solid fa-circle-check" aria-hidden="true"></i> Rental active</div>` : ''}
+        ${status === 'Alternative Offered' ? `<div class="hb-resv-extra"><strong>Alternative dates:</strong> ${escHtml(hbReservationDisplayDate(r.offered_start || r.offeredStart))} to ${escHtml(hbReservationDisplayDate(r.offered_end || r.offeredEnd))} · Awaiting student</div>` : ''}
+        ${status === 'Approved' && monthlyRent ? `<div class="hb-resv-extra"><strong>Scheduled rental:</strong> ${formatPeso(monthlyRent)} / month${dueDay ? ` · Due day ${escHtml(String(dueDay))}` : ''}</div>` : ''}
+      </div>
+      <div class="hb-resv-card-bottom">
+        <span class="hb-resv-action-label">${['Pending', 'Pending Approval'].includes(status) ? 'Review request' : actions ? 'Manage request' : 'Record available'}</span>
+        <div class="hb-resv-actions">${actions || '<i class="fa-solid fa-check-circle text-slate-300" aria-hidden="true"></i>'}</div>
+      </div>
+    </article>`;
+}
+function hbRenderOwnerReservations() {
+    const pendingTarget = document.getElementById('advanceOwnerPendingList');
+    const historyTarget = document.getElementById('advanceOwnerList');
+    if (!pendingTarget || !historyTarget) return;
+    const records = Array.isArray(hbAdvanceOwnerRecords) ? hbAdvanceOwnerRecords : [];
+    const pending = records.filter(r => ['Pending', 'Pending Approval'].includes(r.status || 'Pending'))
+        .sort((a,b) => hbReservationTime(b) - hbReservationTime(a));
+    const history = records.filter(r => !['Pending', 'Pending Approval'].includes(r.status || 'Pending'));
+    const filtered = history.filter(hbReservationHistoryMatches).sort((a, b) => {
+        // Approved requests remain first, regardless of the other records' dates.
+        const aApproved = a.status === 'Approved' ? 1 : 0;
+        const bApproved = b.status === 'Approved' ? 1 : 0;
+        return bApproved - aApproved || hbReservationTime(b) - hbReservationTime(a);
+    });
+    const pendingCount = document.getElementById('hbReservationsPendingTotal');
+    if (pendingCount) pendingCount.textContent = String(pending.length);
+    const historyCount = document.getElementById('hbReservationsHistoryTotal');
+    if (historyCount) historyCount.textContent = String(filtered.length);
+    const badge = document.getElementById('badgeReservationCount');
+    if (badge) badge.textContent = String(pending.length);
+    const select = document.getElementById('hbReservationHistoryFilter');
+    if (select) select.value = hbReservationHistoryFilter;
+    pendingTarget.innerHTML = pending.length ? pending.map(hbReservationRow).join('')
+        : '<p class="hb-resv-empty"><i class="fa-regular fa-circle-check" aria-hidden="true"></i> No reservations awaiting approval.</p>';
+    historyTarget.innerHTML = filtered.length ? filtered.map(hbReservationRow).join('')
+        : `<p class="hb-resv-empty"><i class="fa-regular fa-folder-open" aria-hidden="true"></i>${history.length ? 'No reservations match this filter.' : 'No reviewed reservations yet.'}</p>`;
+}
 async function loadAdvanceReservations() {
-    const list=document.getElementById('advanceOwnerList');if(!list)return;
+    const list = document.getElementById('advanceOwnerList');
+    if (!list) return;
     try {
-        hbAdvanceOwnerRecords=HomeboundStore.configured ? (activeOwner?await HomeboundStore.listAdvanceReservations():[]) : hbDemoAdvance;
-        const pending=hbAdvanceOwnerRecords.filter(r=>r.status==='Pending').length;
-        const badge=document.getElementById('badgeReservationCount');if(badge)badge.textContent=pending;
-        list.innerHTML=hbAdvanceOwnerRecords.length ? hbAdvanceOwnerRecords.map(r=>{
-            const status=r.status||'Pending';
-            const name=r.student_name||r.studentName;
-            const listing=r.listing_id||r.listingId;
-            const room=r.room_name||r.roomName;
-            const slot=r.bed_slot||r.bedSlot;
-            const start=r.move_in_date||r.moveIn;
-            const end=r.move_out_date||r.moveOut;
-            return `<div class="rounded-xl border border-slate-200 p-3 flex flex-wrap items-center justify-between gap-3">
-                <div class="min-w-0"><strong class="text-sm">${escHtml(name)}</strong> <span class="text-xs text-slate-500">· ${escHtml(status)}</span>
-                <p class="text-xs text-slate-600 mt-1">${escHtml(lookupPropertyName(listing))} · ${escHtml(room)} / ${escHtml(slot)}</p>
-                <p class="text-xs text-slate-600">${escHtml(start)} → ${escHtml(end)} checkout${r.activated_tenancy_id?' · Rental active':''}</p>
-                ${status==='Alternative Offered'?`<p class="text-xs text-amber-700">Offered: ${escHtml(r.offered_start||r.offeredStart)} → ${escHtml(r.offered_end||r.offeredEnd)} · Awaiting student</p>`:''}
-                ${status==='Approved'?`<p class="text-xs text-brand-700">Scheduled rental · ${formatPeso(r.monthly_rent||r.monthlyRent)} / month · due day ${escHtml(r.due_day||r.dueDay)}</p>`:''}</div>
-                <div class="flex gap-2 items-center">${status==='Pending'?`
-                   <button type="button" class="simple-icon-btn" title="Approve and set rent terms" aria-label="Approve and set rent terms" onclick="openReservationReview('${escHtml(r.id)}','Approved')"><i class="fa-solid fa-check"></i></button>
-                   <button type="button" class="simple-icon-btn" title="Offer different dates" aria-label="Offer different dates" onclick="openReservationReview('${escHtml(r.id)}','Alternative Offered')"><i class="fa-solid fa-calendar-plus"></i></button>
-                   <button type="button" class="simple-icon-btn" title="Decline" aria-label="Decline" onclick="reviewAdvanceReservation('${escHtml(r.id)}','Declined')"><i class="fa-solid fa-xmark"></i></button>`:
-                   status==='Declined'?`<button type="button" class="simple-icon-btn" title="Offer new dates" aria-label="Offer new dates" onclick="openReservationReview('${escHtml(r.id)}','Alternative Offered')"><i class="fa-solid fa-calendar-plus"></i></button>`:
-                   status==='Approved' && !r.monthly_rent?`<button type="button" class="simple-icon-btn" title="Set missing rent terms" aria-label="Set missing rent terms" onclick="openReservationReview('${escHtml(r.id)}','Finalize Rent')"><i class="fa-solid fa-file-invoice-dollar"></i></button>`:
-                   status==='Approved' && !r.activated_tenancy_id?`<button type="button" class="simple-icon-btn" title="Cancel reservation" aria-label="Cancel reservation" onclick="reviewAdvanceReservation('${escHtml(r.id)}','Cancelled')"><i class="fa-solid fa-ban"></i></button>`:''}</div>
-            </div>`;
-        }).join('') : '<p class="text-slate-500 text-xs">No reservation requests yet.</p>';
-    }catch(e){list.textContent=`Could not load requests: ${e.message}`;}
+        hbAdvanceOwnerRecords = HomeboundStore.configured
+            ? (activeOwner ? await HomeboundStore.listAdvanceReservations() : [])
+            : hbDemoAdvance;
+        hbRenderOwnerReservations();
+    } catch (e) {
+        const msg = `Could not load requests: ${e.message}`;
+        const pending = document.getElementById('advanceOwnerPendingList');
+        if (pending) pending.textContent = msg;
+        list.textContent = msg;
+    }
 }
 function openReservationReview(id,action) {
     const record=hbAdvanceOwnerRecords.find(r=>r.id===id);if(!record)return;
@@ -461,7 +623,7 @@ function openReservationReview(id,action) {
     document.getElementById('reservationReviewAction').value=action;
     const isApproval=action==='Approved'||action==='Finalize Rent';
     document.getElementById('reservationReviewTitle').textContent=action==='Finalize Rent'?'Complete rent details':isApproval?'Approve and schedule rental':'Offer alternative dates';
-    document.getElementById('reservationReviewSummary').textContent=`${record.student_name||record.studentName} · ${record.room_name||record.roomName} · ${record.move_in_date||record.moveIn} to ${record.move_out_date||record.moveOut}`;
+    document.getElementById('reservationReviewSummary').textContent=`${record.student_name||record.studentName} · ${record.room_name||record.roomName} · ${hbReservationDisplayDate(record.move_in_date||record.moveIn)} to ${hbReservationDisplayDate(record.move_out_date||record.moveOut)}`;
     document.getElementById('reservationApprovalFields').classList.toggle('hidden',!isApproval);
     document.getElementById('reservationOfferFields').classList.toggle('hidden',isApproval);
     document.getElementById('reservationMonthlyRent').value=record.monthly_rent||'';
@@ -489,14 +651,14 @@ async function submitReservationReview(event) {
   }
   const button=document.getElementById('reservationReviewSubmit');button.disabled=true;
   try {
-    await reviewAdvanceReservation(id,action,payload);
-    closeModal('modalReservationReview');
+    const applied = await reviewAdvanceReservation(id,action,payload);
+    if (applied) closeModal('modalReservationReview');
   }catch(_){/* Review function already displays the error. */}
   finally{button.disabled=false;}
 }
 async function reviewAdvanceReservation(id,status,payload={}) {
-  if(!['Approved','Declined','Cancelled','Alternative Offered','Finalize Rent'].includes(status))return;
-  if(['Declined','Cancelled'].includes(status)&&!confirm(`${status==='Declined'?'Decline':'Cancel'} this request?`))return;
+  if(!['Approved','Declined','Cancelled','Alternative Offered','Finalize Rent'].includes(status))return false;
+  if (['Declined','Cancelled'].includes(status) && !await homeboundConfirm({title: status === 'Declined' ? 'Decline reservation?' : 'Cancel reservation?', message: `${status === 'Declined' ? 'Decline' : 'Cancel'} this request?`, confirmLabel: status === 'Declined' ? 'Decline request' : 'Cancel request'})) return false;
   try {
     if(HomeboundStore.configured){
       const changed=status==='Finalize Rent' ? await HomeboundStore.finalizeReservationRent(id,payload.monthlyRent,payload.dueDay)
@@ -519,7 +681,8 @@ async function reviewAdvanceReservation(id,status,payload={}) {
       }
       if(status!=='Finalize Rent') item.status=status;
       const c=demoConversations.find(c=>c.id===item.conversationId);
-      if(c){c.messages.push({id:crypto.randomUUID(),sender:'owner',body:status==='Approved'?'Reservation approved. Rent terms recorded for your scheduled move-in.':status==='Alternative Offered'?`Alternative dates offered: ${payload.offerStart} to ${payload.offerEnd}. ${payload.note||''}`:`Reservation ${status.toLowerCase()}.`,created_at:new Date().toISOString()});c.updatedAt=new Date().toISOString();}
+      if(c){c.messages.push({id:crypto.randomUUID(),sender:'owner',body:status==='Approved'?'Reservation approved. Rent terms recorded for your scheduled move-in.':status==='Alternative Offered'?`Alternative dates offered: ${payload.offerStart} to ${payload.offerEnd}. ${payload.note||''}`:`Reservation ${status.toLowerCase()}.`,created_at:new Date().toISOString()});c.updatedAt=new Date().toISOString();saveDemoConversations();}
+      hbSaveDemoAdvance();
       const room=dormsData.find(x=>x.id===item.listingId)?.rooms.find(r=>r.name===item.roomName);
       const bed=room&&displayBedSlots(room).find(b=>b.id===item.bedSlot);
       if(bed){if(status==='Approved')bed.reservedFor=item.moveIn;else if(status!=='Finalize Rent')delete bed.reservedFor;}
@@ -527,6 +690,7 @@ async function reviewAdvanceReservation(id,status,payload={}) {
     await loadAdvanceReservations();refreshListingViews();refreshStudentAdvanceStatuses();
     if(typeof loadOwnerInbox==='function'&&currentPortal==='owner')await loadOwnerInbox();
     showToast(status==='Alternative Offered'?'Alternative dates sent in chat.':`Reservation ${status.toLowerCase()}.`,'success');
+    return true;
   }catch(e){showToast(`Could not review: ${e.message}`,'error');throw e;}
 }
 
@@ -664,6 +828,18 @@ function hbUpdateAnnouncementBadge(records) {
     badge.textContent = String(Math.min(unread, 99));
     badge.classList.toggle('hidden', currentPortal !== 'student' || unread === 0);
 }
+// Show the original announcement creation time in Philippine local time.
+// Do not substitute the current time when a stored timestamp is absent.
+function hbCommunityTimestamp(value) {
+    if (!value) return '';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    return new Intl.DateTimeFormat('en-PH', {
+        timeZone: 'Asia/Manila', year: 'numeric', month: 'short', day: 'numeric',
+        hour: 'numeric', minute: '2-digit', hour12: true
+    }).format(date);
+}
+
 async function loadPublicAnnouncements() {
     const feed=document.getElementById('publicAnnouncementFeed');
     if(!feed) return;
@@ -681,7 +857,7 @@ async function loadPublicAnnouncements() {
             ? `${records.length} public update${records.length===1?'':'s'}`
             : 'No public announcements yet';
         feed.innerHTML=records.length ? records.slice(0,10).map(a=>
-            `<article class="hb-notice"><div class="flex items-start justify-between gap-2"><strong class="text-slate-900">${escHtml(a.title)}</strong><time class="text-[11px] text-slate-500 shrink-0">${a.created_at?escHtml(new Date(a.created_at).toLocaleDateString('en-PH')):''}</time></div>${hbAnnouncementMessageHtml(a.body,'text-slate-700 mt-2')}</article>`
+            `<article class="hb-notice"><div class="flex flex-wrap items-start justify-between gap-2"><strong class="text-slate-900">${escHtml(a.title)}</strong><time class="text-[11px] text-slate-500 whitespace-nowrap"${a.created_at && !Number.isNaN(new Date(a.created_at).getTime()) ? ` datetime="${escHtml(new Date(a.created_at).toISOString())}"` : ''}>${escHtml(hbCommunityTimestamp(a.created_at))}</time></div>${hbAnnouncementMessageHtml(a.body,'text-slate-700 mt-2')}</article>`
         ).join(''):'<p class="text-slate-500 text-xs">The landlord has not published a public notice yet.</p>';
     } catch(err) {
         console.warn('Community Updates could not load:',err);

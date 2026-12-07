@@ -583,3 +583,795 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
     overflow: visible;
   }
 }
+
+
+/* Owner Overview — focused four-panel workspace and monthly reminder calendar.
+   Scoped strictly to the landlord portal; student styles are unchanged. */
+#ownerPortalView .hb-overview-main-grid {grid-template-columns:minmax(0,1fr) minmax(0,1fr);}
+#ownerPortalView .hb-overview-lower-grid--two {grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);}
+#ownerPortalView .hb-overview-occupancy-body {align-items:flex-start;}
+#ownerPortalView .hb-overview-property-bars {max-height:310px;overflow-y:auto;scrollbar-width:thin;}
+#ownerPortalView .hb-overview-property-row {padding:4px 0;}
+/* Keep occupancy progress fills proportional to their calculated percentages.
+   The old row-wide max-width:61% also capped bars labeled 100%. */
+#ownerPortalView .hb-overview-property-row .hb-overview-track > span {max-width:100%;}
+
+#ownerPortalView .hb-overview-finance-due {display:flex;justify-content:space-between;gap:12px;align-items:baseline;margin:0 0 12px;color:#64748b;font-size:11px;}
+#ownerPortalView .hb-overview-finance-due strong {font-size:16px;color:#0f172a;white-space:nowrap;}
+#ownerPortalView .hb-overview-finance-total {margin-bottom:18px;}
+#ownerPortalView .hb-overview-calendar-legend {display:inline-flex;align-items:center;gap:6px;font-size:10px;font-weight:600;color:#a16207;}
+#ownerPortalView .hb-overview-calendar-head {display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:11px;}
+#ownerPortalView .hb-overview-calendar-head strong {font-size:13px;color:#0f172a;}
+#ownerPortalView .hb-overview-calendar-head button {width:30px;height:30px;border-radius:9px;border:1px solid #cbd5e1;background:#f8fafc;color:#334155;display:grid;place-items:center;}
+#ownerPortalView .hb-overview-calendar-head button:hover {background:#dcfce7;border-color:#16a34a;}
+#ownerPortalView .hb-overview-calendar-grid {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;}
+#ownerPortalView .hb-overview-weekday {text-align:center;font-size:10px;color:#64748b;font-weight:700;padding:4px 0;}
+#ownerPortalView .hb-overview-day-empty {min-height:42px;}
+#ownerPortalView .hb-overview-day {min-height:42px;border:1px solid #e2e8f0;background:#fff;border-radius:9px;color:#334155;display:flex;align-items:center;justify-content:flex-start;flex-direction:column;gap:3px;padding:5px 1px;font-size:11px;font-weight:650;}
+#ownerPortalView .hb-overview-day:hover {border-color:#86efac;background:#f0fdf4;}
+#ownerPortalView .hb-overview-day.is-today {border-color:#16a34a;}
+#ownerPortalView .hb-overview-day.is-selected {background:#166534;color:#fff;border-color:#166534;}
+#ownerPortalView .hb-overview-reminder-icon {font-size:9px;color:#d97706;line-height:1;}
+#ownerPortalView .hb-overview-day.is-selected .hb-overview-reminder-icon {color:#fef08a;}
+#ownerPortalView .hb-overview-calendar-events {border-top:1px solid #e2e8f0;margin-top:15px;padding-top:12px;}
+#ownerPortalView .hb-overview-calendar-events h4 {font-weight:750;color:#0f172a;font-size:12px;margin-bottom:4px;}
+#ownerPortalView .hb-overview-prescriptive {margin-top:0;}
+#ownerPortalView .hb-overview-prescriptive #analyticsPrescriptiveRecommendations {margin-top:14px;}
+@media(max-width:900px) {#ownerPortalView .hb-overview-main-grid,#ownerPortalView .hb-overview-lower-grid--two {grid-template-columns:minmax(0,1fr);}}
+@media(max-width:520px) {#ownerPortalView .hb-overview-occupancy-body {flex-wrap:wrap;justify-content:center;}#ownerPortalView .hb-overview-property-bars {flex-basis:100%;}#ownerPortalView .hb-overview-day,#ownerPortalView .hb-overview-day-empty {min-height:37px;}}
+
+/* Owner-only Overview refinement: consistent cards and record-specific links. */
+#ownerPortalView #tabContentOverview {display:flex;flex-direction:column;gap:16px;}
+#ownerPortalView #tabContentOverview.hidden {display:none;}
+#ownerPortalView #tabContentOverview > * + * {margin-top:0 !important;}
+#ownerPortalView #tabContentOverview .hb-overview-main-grid,
+#ownerPortalView #tabContentOverview .hb-overview-lower-grid {gap:16px;align-items:stretch;}
+#ownerPortalView #tabContentOverview .hb-overview-panel {padding:18px;}
+#ownerPortalView #tabContentOverview .hb-overview-panel-head {margin-bottom:13px;}
+#ownerPortalView .hb-overview-property-row .hb-overview-property-link {min-width:0;max-width:63%;display:inline-flex;align-items:center;gap:5px;text-align:left;color:#166534;font-size:11px;font-weight:750;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;}
+#ownerPortalView .hb-overview-property-link:hover {color:#15803d;text-decoration:underline;text-underline-offset:2px;}
+#ownerPortalView .hb-overview-property-link:focus-visible,
+#ownerPortalView .hb-overview-record-link:focus-visible {outline:2px solid #16a34a;outline-offset:3px;border-radius:4px;}
+#ownerPortalView .hb-overview-property-link i {font-size:9px;flex:none;}
+#ownerPortalView .hb-overview-record-link {cursor:pointer;}
+#ownerPortalView .hb-finance-period {display:flex;align-items:center;gap:7px;font-size:11px;font-weight:700;color:#64748b;margin-bottom:12px;}
+#ownerPortalView .hb-finance-period i {color:#15803d;}
+#ownerPortalView .hb-finance-primary {display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:13px;}
+#ownerPortalView .hb-finance-primary > div {min-width:0;}
+#ownerPortalView .hb-finance-primary .hb-overview-finance-total {margin:4px 0 0;font-size:clamp(22px,2vw,29px);line-height:1.18;}
+#ownerPortalView .hb-finance-rate {display:inline-block;font-size:11px;font-weight:800;border-radius:999px;padding:5px 9px;background:#dcfce7;color:#166534;white-space:nowrap;}
+#ownerPortalView .hb-overview-progress {height:10px;}
+#ownerPortalView .hb-finance-monthly-detail {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0 15px;}
+#ownerPortalView .hb-finance-monthly-detail > div,
+#ownerPortalView .hb-finance-overall-grid > div {display:flex;flex-direction:column;gap:4px;min-width:0;}
+#ownerPortalView .hb-finance-monthly-detail span,
+#ownerPortalView .hb-finance-overall-grid span {font-size:10px;color:#64748b;}
+#ownerPortalView .hb-finance-monthly-detail strong {color:#0f172a;font-size:14px;font-weight:800;overflow-wrap:anywhere;}
+#ownerPortalView .hb-finance-monthly-detail > div:last-child strong {color:#b45309;}
+#ownerPortalView .hb-finance-overall {border-top:1px solid #e2e8f0;padding-top:13px;}
+#ownerPortalView .hb-finance-overall h4 {color:#334155;font-size:11px;font-weight:800;margin-bottom:10px;}
+#ownerPortalView .hb-finance-overall h4 span {display:block;font-size:10px;color:#94a3b8;font-weight:500;margin-top:2px;}
+#ownerPortalView .hb-finance-overall-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;}
+#ownerPortalView .hb-finance-overall-grid strong {color:#166534;font-size:13px;font-weight:800;overflow-wrap:anywhere;}
+#ownerPortalView .hb-finance-overall-grid > div:last-child strong {color:#b45309;}
+#ownerPortalView #tabContentOverview .hb-overview-fineprint {margin-top:11px;}
+@media (max-width:520px) {
+  #ownerPortalView #tabContentOverview .hb-overview-panel {padding:14px;}
+  #ownerPortalView .hb-finance-overall-grid {grid-template-columns:repeat(2,minmax(0,1fr));}
+}
+
+/* Owner Overview: keep the financial card to its content height instead of
+   stretching it to match the taller occupancy panel beside it. */
+#ownerPortalView #tabContentOverview .hb-overview-main-grid > .hb-overview-panel[aria-labelledby="hbFinanceTitle"] {
+  align-self: start;
+}
+#ownerPortalView #tabContentOverview .hb-overview-main-grid > .hb-overview-panel[aria-labelledby="hbFinanceTitle"] .hb-finance-monthly-detail {
+  margin-bottom: 0;
+}
+
+/* Owner Overview: equal-width, independently flowing cards.
+   Occupancy and Recent Activity stack in one column; Financial Summary and
+   Upcoming Schedules stack in the other, eliminating empty grid-row gaps.
+   Prescriptive Analytics remains a full-width section below both columns.
+   Strictly owner-only: no student layout selectors are changed. */
+#ownerPortalView #tabContentOverview .hb-overview-flow {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 16px;
+  width: 100%;
+  min-width: 0;
+}
+#ownerPortalView #tabContentOverview .hb-overview-flow-column {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 16px;
+  min-width: 0;
+}
+#ownerPortalView #tabContentOverview .hb-overview-flow .hb-overview-panel {
+  width: 100%;
+  max-width: none;
+  height: auto;
+  min-width: 0;
+  align-self: auto;
+  margin: 0;
+}
+#ownerPortalView #tabContentOverview #overviewPrescriptiveSection {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+}
+@media screen and (max-width: 900px) {
+  #ownerPortalView #tabContentOverview .hb-overview-flow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+
+/* Owner-only Overview filters. All existing cards and report functions are unchanged. */
+#ownerPortalView #tabContentOverview .hb-overview-top-controls {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+#ownerPortalView #tabContentOverview .hb-overview-filter {
+  position: relative;
+  z-index: 15;
+  margin: 0;
+}
+#ownerPortalView #tabContentOverview .hb-overview-filter-button {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 38px;
+  padding: 8px 13px;
+  border: 1px solid #cadbd1;
+  border-radius: 10px;
+  background: #fff;
+  color: #166534;
+  font-size: 12px;
+  font-weight: 750;
+  cursor: pointer;
+  user-select: none;
+}
+#ownerPortalView #tabContentOverview .hb-overview-filter-button::-webkit-details-marker {display: none;}
+#ownerPortalView #tabContentOverview .hb-overview-filter-button:hover,
+#ownerPortalView #tabContentOverview .hb-overview-filter[open] .hb-overview-filter-button {
+  background: #f0fdf4;
+  border-color: #86efac;
+}
+#ownerPortalView #tabContentOverview .hb-overview-filter-button:focus-visible {outline: 2px solid #16a34a;outline-offset: 3px;}
+#ownerPortalView #tabContentOverview .hb-overview-filter-chevron {font-size: 9px;transition: transform .15s;}
+#ownerPortalView #tabContentOverview .hb-overview-filter[open] .hb-overview-filter-chevron {transform: rotate(180deg);}
+#ownerPortalView #tabContentOverview .hb-overview-filter-menu {
+  position: absolute;
+  top: calc(100% + 7px);
+  right: 0;
+  z-index: 20;
+  width: min(280px, calc(100vw - 34px));
+  background: #fff;
+  padding: 13px;
+  border: 1px solid #d6e3db;
+  border-radius: 13px;
+  box-shadow: 0 16px 38px rgba(15, 23, 42, .13);
+}
+#ownerPortalView #tabContentOverview .hb-overview-filter-title {
+  font-size: 11px;
+  font-weight: 800;
+  color: #334155;
+  margin: 0 0 8px;
+}
+#ownerPortalView #tabContentOverview .hb-overview-filter-menu label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 7px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: #334155;
+  cursor: pointer;
+}
+#ownerPortalView #tabContentOverview .hb-overview-filter-menu label:hover {background: #f0fdf4;}
+#ownerPortalView #tabContentOverview .hb-overview-filter-menu input[type="checkbox"] {
+  accent-color: #15803d;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  cursor: pointer;
+}
+#ownerPortalView #tabContentOverview .hb-overview-filter-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 11px 3px 1px;
+  border-top: 1px solid #e2e8f0;
+  font-size: 11px;
+  color: #64748b;
+}
+#ownerPortalView #tabContentOverview .hb-overview-filter-footer button {font-size: 11px;color: #166534;font-weight: 750;}
+#ownerPortalView #tabContentOverview .hb-overview-filter-footer button:hover {text-decoration: underline;}
+#ownerPortalView #tabContentOverview [data-hb-overview-card][hidden],
+#ownerPortalView #tabContentOverview [data-hb-overview-column][hidden],
+#ownerPortalView #tabContentOverview #hbOverviewFlow[hidden],
+#ownerPortalView #tabContentOverview #hbOverviewEmptyState[hidden] {display: none !important;}
+#ownerPortalView #tabContentOverview .hb-overview-flow.hb-overview-single-column {grid-template-columns: minmax(0, 1fr);}
+#ownerPortalView #tabContentOverview .hb-overview-filter-empty {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 18px;
+  border: 1px dashed #94a3b8;
+  border-radius: 12px;
+  background: #fff;
+  color: #64748b;
+  font-size: 12px;
+}
+@media (max-width: 520px) {
+  #ownerPortalView #tabContentOverview .hb-overview-section-head {align-items: stretch;}
+  #ownerPortalView #tabContentOverview .hb-overview-top-controls {width: 100%;justify-content: space-between;}
+  #ownerPortalView #tabContentOverview .hb-overview-filter-menu {right: 0;}
+}
+
+/* Owner Overview: all five panels share the same half-width card size.
+   The existing independent column stacks keep natural card heights and remove
+   empty grid-row spaces. Prescriptive Analytics is no longer full width. */
+#ownerPortalView #tabContentOverview #hbOverviewFlow #overviewPrescriptiveSection {
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  margin: 0;
+  align-self: stretch;
+}
+/* Recommendation cards must fit inside a half-width overview panel. */
+#ownerPortalView #tabContentOverview #analyticsPrescriptiveRecommendations {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) !important;
+  min-width: 0;
+}
+/* Prioritize arrangement without overflowing the filter popup. */
+#ownerPortalView #tabContentOverview .hb-overview-filter-menu {
+  width: min(350px, calc(100vw - 34px));
+}
+#ownerPortalView #tabContentOverview .hb-overview-sort-description {
+  font-size: 11px;
+  color: #64748b;
+  line-height: 1.4;
+  margin: 0 0 8px;
+}
+#ownerPortalView #tabContentOverview .hb-overview-order-list {
+  max-height: min(330px, 52vh);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+#ownerPortalView #tabContentOverview .hb-overview-filter-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  border-radius: 8px;
+  padding: 2px;
+}
+#ownerPortalView #tabContentOverview .hb-overview-filter-item:hover {
+  background: #f0fdf4;
+}
+#ownerPortalView #tabContentOverview .hb-overview-filter-item label {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding: 6px 2px 6px 5px;
+}
+#ownerPortalView #tabContentOverview .hb-overview-filter-item label span {
+  min-width: 0;
+  line-height: 1.35;
+}
+/* Drag-sort grip (mouse, touch, or stylus) -- only the handle starts sorting,
+   so checking and unchecking cards still behaves normally. */
+#ownerPortalView #tabContentOverview .hb-overview-drag-handle {
+  display: inline-flex;
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #d6e3db;
+  border-radius: 8px;
+  background: #fff;
+  color: #166534;
+  font-size: 13px;
+  cursor: grab;
+  touch-action: none; /* Required for finger dragging in the filter menu. */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+#ownerPortalView #tabContentOverview .hb-overview-drag-handle:hover {
+  background: #dcfce7;
+  border-color: #86efac;
+}
+#ownerPortalView #tabContentOverview .hb-overview-drag-handle:focus-visible {
+  outline: 2px solid #16a34a;
+  outline-offset: 2px;
+}
+#ownerPortalView #tabContentOverview .hb-overview-order-list.is-dragging,
+#ownerPortalView #tabContentOverview .hb-overview-order-list.is-dragging * {
+  user-select: none;
+  -webkit-user-select: none;
+}
+#ownerPortalView #tabContentOverview .hb-overview-filter-item.is-dragging {
+  position: relative;
+  z-index: 3;
+  background: #dcfce7;
+  box-shadow: 0 4px 12px rgba(22, 101, 52, .12);
+  opacity: .94;
+  pointer-events: none;
+}
+#ownerPortalView #tabContentOverview .hb-overview-filter-item.is-dragging .hb-overview-drag-handle {
+  cursor: grabbing;
+}
+#ownerPortalView #tabContentOverview .hb-overview-filter-item.hb-overview-drop-before {
+  box-shadow: inset 0 3px #16a34a;
+}
+#ownerPortalView #tabContentOverview .hb-overview-filter-item.hb-overview-drop-after {
+  box-shadow: inset 0 -3px #16a34a;
+}
+/* Screen-reader status (not a second visual element in the compact dropdown). */
+#ownerPortalView #tabContentOverview .hb-overview-sort-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+
+/* Owner-only Rental Demand Snapshot. Equal-width panel participates in drag sorting. */
+#ownerPortalView #tabContentOverview .hb-overview-demand .hb-overview-panel-head {
+  margin-bottom: 8px;
+}
+#ownerPortalView #tabContentOverview .hb-demand-subtitle {
+  margin: 0 0 15px;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.5;
+}
+#ownerPortalView #tabContentOverview .hb-demand-list {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+#ownerPortalView #tabContentOverview .hb-demand-labels {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 7px;
+  font-size: 12px;
+}
+#ownerPortalView #tabContentOverview .hb-demand-property {
+  min-width: 0;
+  max-width: 77%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #334155;
+  font-weight: 600;
+  text-align: left;
+}
+#ownerPortalView #tabContentOverview button.hb-demand-property:hover {
+  color: #15803d;
+  text-decoration: underline;
+}
+#ownerPortalView #tabContentOverview .hb-demand-count {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  color: #64748b;
+  font-size: 11px;
+}
+#ownerPortalView #tabContentOverview .hb-demand-track {
+  height: 6px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  overflow: hidden;
+}
+#ownerPortalView #tabContentOverview .hb-demand-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #16a34a;
+}
+#ownerPortalView #tabContentOverview .hb-demand-note {
+  margin-top: 14px;
+}
+
+
+/* HOMEBOUND My Properties: student-style photo listing cards (owner view only).
+   Overrides the older forced one-column owner inventory layout above.
+   The existing management panel and controls still appear on card expansion. */
+#ownerPortalView #tabContentListings #adminListingsContainer {
+  display: grid !important;
+  grid-template-columns: repeat(1, minmax(0, 1fr));
+  align-items: start;
+  gap: 1.5rem;
+  overflow-x: visible;
+}
+@media (min-width: 760px) {
+  #ownerPortalView #tabContentListings #adminListingsContainer {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1440px) {
+  #ownerPortalView #tabContentListings #adminListingsContainer {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+#ownerPortalView #tabContentListings #adminListingsContainer > .hb-owner-student-card {
+  width: 100% !important;
+  min-width: 0;
+  max-width: none !important;
+  align-self: start;
+}
+#ownerPortalView #tabContentListings .hb-owner-student-card .owner-listing-expansion {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#ownerPortalView #tabContentListings .hb-owner-student-card .owner-listing-expansion.hidden {
+  display: none;
+}
+#ownerPortalView #tabContentListings .hb-owner-student-card .owner-listing-expansion button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+
+/* HOMEBOUND — My Properties: fixed header, three independent card columns,
+   and IN-CARD scrollable management panels. Other dashboard sections unchanged. */
+#ownerPortalView #tabContentListings { scroll-margin-top: 82px; }
+#ownerPortalView #tabContentListings .hb-properties-toolbar { gap: 16px; }
+#ownerPortalView #tabContentListings .hb-properties-toolbar-actions {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-width: 0;
+}
+#ownerPortalView #tabContentListings .hb-properties-search {
+  display: flex; align-items: center; gap: 10px; min-width: 220px;
+  width: clamp(230px, 29vw, 420px); max-width: 100%; padding: 0 13px;
+  border: 1px solid #cbd5e1; background: #fff; color: #64748b;
+  border-radius: 11px; min-height: 43px; box-shadow: 0 1px 2px #0f172a08;
+}
+#ownerPortalView #tabContentListings .hb-properties-search:focus-within {
+  border-color: #16a34a; outline: 2px solid #16a34a22;
+}
+#ownerPortalView #tabContentListings .hb-properties-search input {
+  outline: 0; border: 0; background: transparent; width: 100%; min-width: 0;
+  color: #0f172a; font: inherit; font-size: 12px;
+}
+#ownerPortalView #tabContentListings .hb-properties-search-status {
+  font-size: 12px; color: #475569; margin: 0;
+}
+#ownerPortalView #tabContentListings .hb-properties-search-status[hidden] {
+  display: none !important;
+}
+
+/* Every column lays out independently. Expanding one property changes only
+   that card's column; neither other columns nor their next cards shift. */
+#ownerPortalView #tabContentListings #adminListingsContainer {
+  display: grid !important;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start; gap: 20px; min-width: 0; overflow: visible;
+}
+#ownerPortalView #tabContentListings #adminListingsContainer > .hb-owner-property-column {
+  display: flex; flex-direction: column; gap: 20px;
+  min-width: 0; width: 100%; align-self: start;
+}
+#ownerPortalView #tabContentListings .hb-owner-property-column > .hb-owner-student-card {
+  position: relative;
+  z-index: auto !important; /* Never appear above the sticky site header. */
+  display: flex; flex-direction: column;
+  flex: 0 0 auto; min-width: 0; width: 100% !important;
+  max-width: none !important; align-self: stretch;
+  overflow: hidden !important; border-radius: 16px;
+}
+#ownerPortalView #tabContentListings .hb-owner-property-column > .hb-owner-student-card[hidden] {
+  display: none !important;
+}
+#ownerPortalView #tabContentListings .hb-owner-property-column > .hb-owner-student-card.hb-owner-listing-open {
+  border-color: #86efac;
+  box-shadow: 0 6px 20px #16653418;
+}
+#ownerPortalView #tabContentListings .hb-owner-student-card > .relative.h-48 {
+  overflow: hidden; border-radius: 16px 16px 0 0;
+  flex: 0 0 auto;
+}
+
+/* The details are PART OF the card, not a detached absolute popover.
+   Their own scrollbar keeps long room/bed lists manageable. */
+#ownerPortalView #tabContentListings .hb-owner-student-card .owner-listing-expansion {
+  position: static !important;
+  top: auto !important; right: auto !important;
+  bottom: auto !important; left: auto !important;
+  z-index: auto !important;
+  display: block; flex: 0 1 auto; min-width: 0;
+  width: 100%; padding: 14px;
+  background: #f8fafc; border: 0; border-top: 1px solid #e2e8f0;
+  border-radius: 0; box-shadow: none;
+  max-height: min(410px, 53vh);
+  overflow-x: hidden; overflow-y: auto;
+  overscroll-behavior: contain; scrollbar-width: thin;
+  overflow-wrap: anywhere;
+}
+#ownerPortalView #tabContentListings .hb-owner-student-card .owner-listing-expansion.hidden {
+  display: none !important;
+}
+#ownerPortalView #tabContentListings .hb-owner-student-card .owner-listing-expansion button {
+  max-width: 100%; white-space: normal; overflow-wrap: anywhere;
+}
+#ownerPortalView #tabContentListings .hb-owner-student-card .owner-listing-expansion:focus-within {
+  scrollbar-color: #86efac #f1f5f9;
+}
+/* Remove the old bottom spacer used for the detached overlay. */
+#ownerPortalView #tabContentListings:has(.hb-owner-listing-open) {
+  padding-bottom: 24px;
+}
+@media (max-width: 1110px) {
+  #ownerPortalView #tabContentListings #adminListingsContainer {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 730px) {
+  #ownerPortalView #tabContentListings #adminListingsContainer {
+    grid-template-columns: minmax(0, 1fr); gap: 16px;
+  }
+  #ownerPortalView #tabContentListings .hb-properties-toolbar-actions,
+  #ownerPortalView #tabContentListings .hb-properties-search {
+    width: 100%;
+  }
+  #ownerPortalView #tabContentListings .hb-owner-student-card .owner-listing-expansion {
+    max-height: min(360px, 50vh);
+  }
+}
+
+
+/* HOMEBOUND: owner-only room-management modal.
+   No student room preview content is duplicated here; no property card moves. */
+body.hb-owner-room-modal-open { overflow: hidden; }
+.hb-owner-room-modal[hidden] { display: none !important; }
+.hb-owner-room-modal { position: fixed; inset: 0; z-index: 1200; display: grid; place-items: center; padding: 24px; }
+.hb-owner-room-modal-backdrop { position: absolute; inset: 0; background: rgba(15,23,42,.68); backdrop-filter: blur(3px); }
+.hb-owner-room-dialog { position: relative; z-index: 1; width: min(100%, 760px); height: auto; max-height: min(88dvh, 720px); background: #fff; border: 1px solid #d6dee7; border-radius: 16px; box-shadow: 0 28px 80px #0f172a55; display: flex; flex-direction: column; min-height: 0; overflow: hidden; outline: 0; }
+.hb-owner-room-modal-header { padding: 19px 24px; background: #101a2e; color: #fff; display: flex; justify-content: space-between; gap: 20px; flex: 0 0 auto; align-items: start; }
+.hb-owner-room-heading { min-width: 0; }
+.hb-owner-room-heading h2 { font-size: 17px; font-weight: 750; line-height: 1.35; margin: 0; }
+.hb-owner-room-heading p { color: #bdcbdc; font-size: 12px; margin: 7px 0 0; line-height: 1.55; overflow-wrap: anywhere; }
+.hb-owner-room-close { color: #fff; border: 0; background: transparent; border-radius: 8px; font-size: 22px; width: 32px; height: 32px; flex: 0 0 32px; }
+.hb-owner-room-close:hover, .hb-owner-room-close:focus-visible { background: #ffffff20; }
+.hb-owner-room-modal-scroller { flex: 1 1 auto; min-height: 0; max-height: min(62dvh, 530px); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; background: #fff; padding: 22px 24px 28px; scrollbar-width: thin; }
+.hb-owner-room-property-overview { display: flex; gap: 18px; align-items: center; justify-content: space-between; padding: 13px 15px; border-radius: 12px; border: 1px solid #dce8e0; background: #f6fbf8; margin-bottom: 20px; }
+.hb-owner-room-property-overview > div { display: grid; gap: 3px; min-width: 0; }
+.hb-owner-room-eyebrow { font-weight: 750; font-size: 10px; color: #166534; text-transform: uppercase; letter-spacing: .06em; }
+.hb-owner-room-property-overview strong { color: #102b1d; font-size: 13px; }
+.hb-owner-room-property-overview small { color: #617468; font-size: 11px; }
+.hb-owner-room-property-availability { color: #fff; font-weight: 750; font-size: 12px; border: 0; white-space: nowrap; padding: 9px 13px; border-radius: 10px; flex: 0 0 auto; }
+.hb-owner-room-property-availability.is-available { background: #16a34a; }
+.hb-owner-room-property-availability.is-full { background: #475569; }
+.hb-owner-room-picker-label { font-weight: 750; color: #26384b; font-size: 12px; margin-bottom: 8px; }
+.hb-owner-room-selector { display: flex; gap: 9px; overflow-x: auto; padding: 0 1px 13px; margin-bottom: 7px; scrollbar-width: thin; }
+.hb-owner-room-tab { flex: 0 0 auto; min-width: 148px; max-width: 220px; text-align: left; background: #fff; border: 1px solid #dbe2e9; border-radius: 10px; padding: 9px 12px; display: grid; gap: 4px; }
+.hb-owner-room-tab span { font-size: 12px; font-weight: 700; color: #253547; overflow-wrap: anywhere; }
+.hb-owner-room-tab small { font-size: 10px; color: #62748b; }
+.hb-owner-room-tab.is-selected { background: #f0fdf4; border-color: #16a34a; box-shadow: inset 0 0 0 1px #16a34a; }
+.hb-owner-room-tab:hover { border-color: #86efac; }
+.hb-owner-room-beds { border: 1px solid #e2e8f0; border-radius: 14px; padding: 17px; margin-top: 17px; }
+.hb-owner-room-section-title { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.hb-owner-room-section-title span { color: #166534; font-size: 11px; font-weight: 700; }
+.hb-owner-room-beds > p { color: #64748b; font-size: 11px; line-height: 1.6; margin: 2px 0 13px; }
+.hb-owner-room-beds-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+.hb-owner-room-bed { border: 1px solid #cbd5e1; padding: 9px 12px; font-size: 11px; border-radius: 9px; font-weight: 700; white-space: normal; }
+.hb-owner-room-bed.is-available { background: #f0fdf4; color: #166534; border-color: #86efac; }
+.hb-owner-room-bed.is-unavailable { background: #fffbeb; color: #92400e; border-color: #fcd34d; }
+.hb-owner-room-bed.is-occupied { background: #e2e8f0; color: #475569; }
+.hb-owner-room-bed.is-reserved { background: #ffedd5; color: #9a3412; border-color: #fdba74; }
+.hb-owner-room-bed:disabled { opacity: .75; cursor: not-allowed; }
+.hb-owner-room-bed:not(:disabled):hover { filter: brightness(.96); }
+/* Availability calendar: distinct navigation action, never styled like a bed status toggle. */
+.hb-owner-room-calendar-section {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px dashed #cbd5e1;
+}
+.hb-owner-room-calendar-section-heading {
+  margin-bottom: 9px;
+  color: #64748b;
+  font-size: 10px;
+  line-height: 1.3;
+  font-weight: 800;
+  letter-spacing: .1em;
+}
+.hb-owner-room-calendar-button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  padding: 13px 15px;
+  border-radius: 12px;
+  border: 1px solid #1e3a8a;
+  color: #fff;
+  background: #172554;
+  box-shadow: 0 4px 12px rgba(23,37,84,.12);
+  cursor: pointer;
+  transition: background .15s ease, box-shadow .15s ease, transform .15s ease;
+}
+.hb-owner-room-calendar-button:hover {
+  background: #1e3a8a;
+  box-shadow: 0 6px 16px rgba(23,37,84,.2);
+}
+.hb-owner-room-calendar-button:focus-visible {
+  outline: 3px solid #60a5fa;
+  outline-offset: 3px;
+}
+.hb-owner-room-calendar-button:active { transform: translateY(1px); }
+.hb-owner-room-calendar-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 42px;
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  background: rgba(255,255,255,.16);
+  font-size: 19px;
+  color: #dbeafe;
+}
+.hb-owner-room-calendar-copy {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+.hb-owner-room-calendar-copy strong {
+  font-size: 13px;
+  line-height: 1.35;
+  font-weight: 800;
+  color: #fff;
+}
+.hb-owner-room-calendar-copy small {
+  font-size: 11px;
+  line-height: 1.4;
+  color: #c7d2fe;
+}
+.hb-owner-room-calendar-arrow {
+  color: #c7d2fe;
+  font-size: 15px;
+  flex: 0 0 auto;
+}
+@media (max-width: 460px) {
+  .hb-owner-room-calendar-button { gap: 9px; padding: 12px; }
+  .hb-owner-room-calendar-icon { width: 36px; height: 36px; flex-basis: 36px; }
+  .hb-owner-room-calendar-copy strong { font-size: 12px; }
+}
+.hb-owner-room-modal-footer { flex: 0 0 auto; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 13px 20px; border-top: 1px solid #e2e8f0; background: #f8fafc; }
+.hb-owner-room-footer-label { color: #64748b; font-size: 11px; font-weight: 750; }
+.hb-owner-room-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.hb-owner-room-btn { font-weight: 700; font-size: 11px; padding: 10px 13px; border-radius: 10px; background: #fff; border: 1px solid #cbd5e1; color: #475569; display: inline-flex; gap: 7px; align-items: center; }
+.hb-owner-room-btn.is-assign { background: #dcfce7; border-color: #bbf7d0; color: #166534; }
+.hb-owner-room-btn.is-edit { background: #fff; color: #334155; }
+.hb-owner-room-btn.is-delete { background: #fff1f2; color: #be123c; border-color: #fecdd3; }
+.hb-owner-room-btn:hover { filter: brightness(.97); }
+@media (max-width: 780px) {
+  .hb-owner-room-modal { padding: 12px; }
+  .hb-owner-room-dialog { max-height: calc(100dvh - 24px); height: min(90dvh, 810px); }
+  .hb-owner-room-modal-scroller { padding: 15px; }
+  .hb-owner-room-modal-footer { align-items: stretch; flex-direction: column; gap: 8px; }
+  .hb-owner-room-footer-label { display: none; }
+  .hb-owner-room-actions { justify-content: stretch; }
+  .hb-owner-room-btn { flex: 1 1 auto; justify-content: center; }
+}
+@media (max-width: 460px) {
+  .hb-owner-room-modal-header { padding: 14px 15px; }
+  .hb-owner-room-property-overview { align-items: start; flex-direction: column; }
+  .hb-owner-room-modal-footer { padding: 10px; }
+  .hb-owner-room-actions { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+  .hb-owner-room-btn { padding: 10px 7px; }
+}
+
+/* Compact owner-only property management: room controls only. */
+#ownerPortalView #tabContentListings .hb-owner-card-details-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  width: 39px;
+  height: 39px;
+  padding: 0;
+  font-size: 15px;
+  cursor: pointer;
+}
+#ownerPortalView #tabContentListings .hb-owner-card-details-icon:focus-visible {
+  outline: 3px solid #86efac;
+  outline-offset: 3px;
+}
+.hb-owner-room-management-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-bottom: 13px;
+  border-bottom: 1px solid #e2e8f0;
+  margin-bottom: 13px;
+}
+.hb-owner-room-management-heading h3 {
+  margin: 4px 0 0;
+  color: #172338;
+  font-size: 17px;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+.hb-owner-room-availability-count {
+  border-radius: 999px;
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 750;
+  color: #166534;
+  background: #dcfce7;
+}
+.hb-owner-room-section-title h4 {
+  margin: 0 0 8px;
+  color: #1e293b;
+  font-size: 12px;
+  font-weight: 800;
+}
+@media (max-width: 780px) {
+  .hb-owner-room-dialog { height: auto; max-height: calc(100dvh - 24px); }
+  .hb-owner-room-modal-scroller { max-height: calc(100dvh - 220px); }
+}
+
+
+/* Owner date ranges: separate visual language from instant bed-status toggles. */
+#hbCalendarOwnerModal .hb-calendar-day {position:relative; border-radius:9px;}
+#hbCalendarOwnerModal .hb-calendar-day:not(:disabled) {cursor:pointer;}
+#hbCalendarOwnerModal .hb-calendar-day:disabled {opacity:.82;}
+#hbCalendarOwnerModal .hb-day-owner-blocked {background:#ede9fe;color:#6d28d9;border:1px solid #c4b5fd;}
+#hbCalendarOwnerModal .hb-day-owner-blocked::after {content:'•';position:absolute;bottom:1px;left:50%;transform:translateX(-50%);font-size:12px;}
+#hbCalendarOwnerModal .hb-owner-date-selection {background:#dbeafe;color:#1d4ed8;box-shadow:inset 0 0 0 1px #60a5fa;}
+#hbCalendarOwnerModal .hb-owner-date-edge {outline:2px solid #2563eb;outline-offset:-2px;}
+#hbCalendarOwnerModal .hb-calendar-legend .hb-key-purple {background:#ede9fe;border:1px solid #8b5cf6;}
+#hbCalendarOwnerModal .hb-owner-date-manager {border:1px solid #bfdbfe;border-radius:13px;background:#f8fbff;padding:16px;margin-top:13px;color:#1e293b;}
+#hbCalendarOwnerModal .hb-owner-date-manager-heading h4 {display:flex;align-items:center;gap:8px;color:#1e40af;font-size:14px;font-weight:800;margin:0 0 5px;}
+#hbCalendarOwnerModal .hb-owner-date-manager-heading p, #hbCalendarOwnerModal .hb-owner-date-instructions {font-size:12px;line-height:1.5;color:#475569;margin:0 0 10px;}
+#hbCalendarOwnerModal .hb-owner-date-fields {display:grid;grid-template-columns:1fr 1fr;gap:10px;}
+#hbCalendarOwnerModal .hb-owner-date-fields label {font-size:11px;font-weight:750;color:#334155;display:flex;flex-direction:column;gap:5px;}
+#hbCalendarOwnerModal .hb-owner-date-fields input {width:100%;min-width:0;border:1px solid #cbd5e1;background:white;padding:9px;border-radius:9px;color:#0f172a;font-size:12px;}
+#hbCalendarOwnerModal .hb-owner-date-fields input:focus-visible {outline:2px solid #2563eb;outline-offset:1px;}
+#hbCalendarOwnerModal .hb-owner-date-actions {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:12px;}
+#hbCalendarOwnerModal .hb-owner-date-block-action, #hbCalendarOwnerModal .hb-owner-date-clear-action {border-radius:9px;padding:9px 12px;font-size:12px;font-weight:750;}
+#hbCalendarOwnerModal .hb-owner-date-block-action {background:#1d4ed8;color:white;border:1px solid #1d4ed8;}
+#hbCalendarOwnerModal .hb-owner-date-block-action:hover:not(:disabled){background:#1e40af;}
+#hbCalendarOwnerModal .hb-owner-date-clear-action {background:white;color:#334155;border:1px solid #cbd5e1;}
+#hbCalendarOwnerModal .hb-owner-date-actions button:disabled{opacity:.5;cursor:not-allowed;}
+#hbCalendarOwnerModal .hb-owner-date-feedback {min-height:18px;font-size:11px;color:#166534;font-weight:600;margin:9px 0 0;}
+#hbCalendarOwnerModal .hb-owner-date-feedback.is-error {color:#b91c1c;}
+#hbCalendarOwnerModal .hb-owner-date-existing {border-top:1px solid #bfdbfe;margin-top:12px;padding-top:10px;}
+#hbCalendarOwnerModal .hb-owner-date-existing h5 {font-size:12px;font-weight:800;color:#334155;margin:0 0 8px;}
+#hbCalendarOwnerModal .hb-owner-date-block-row {display:flex;justify-content:space-between;align-items:center;gap:8px;border:1px solid #ddd6fe;background:#fff;border-radius:9px;padding:8px 10px;margin-bottom:6px;}
+#hbCalendarOwnerModal .hb-owner-date-block-row span {font-size:11px;color:#5b21b6;font-weight:750;}
+#hbCalendarOwnerModal .hb-owner-date-block-row button {flex:none;border:1px solid #c4b5fd;background:#f5f3ff;color:#6d28d9;border-radius:7px;padding:6px 9px;font-size:11px;font-weight:750;}
+#hbCalendarOwnerModal .hb-owner-date-block-row button:hover:not(:disabled){background:#ede9fe;}
+#hbCalendarOwnerModal .hb-owner-date-no-blocks {font-size:11px;color:#64748b;margin:0;}
+@media(max-width:420px){#hbCalendarOwnerModal .hb-owner-date-fields {grid-template-columns:1fr;}}
+
+/* The same owner date-block status is visible in the student calendar. */
+.hb-calendar-day.hb-day-owner-blocked {background:#ede9fe;color:#6d28d9;border:1px solid #c4b5fd;}
+.hb-calendar-legend .hb-key-purple {background:#ede9fe;border:1px solid #8b5cf6;}

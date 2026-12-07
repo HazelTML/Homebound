@@ -198,10 +198,19 @@ const HomeboundStore = (() => {
         return data || [];
     }
     async function ownerMessages(conversationId) {
-        const { data, error } = await getClient().from('chat_messages').select('*')
-            .eq('conversation_id', conversationId).order('created_at', { ascending: true }).limit(200);
-        if (error) throw error;
-        return data || [];
+        const all = [];
+        const pageSize = 200;
+        for (let offset = 0; ; offset += pageSize) {
+            const { data, error } = await getClient().from('chat_messages').select('*')
+                .eq('conversation_id', conversationId)
+                .order('created_at', { ascending: true }).order('id', { ascending: true })
+                .range(offset, offset + pageSize - 1);
+            if (error) throw error;
+            const batch = data || [];
+            all.push(...batch);
+            if (batch.length < pageSize) break;
+        }
+        return all;
     }
     async function ownerReply(conversationId, text) {
         const { error } = await getClient().from('chat_messages').insert({
