@@ -186,14 +186,97 @@ function queueListingAddressSuggestions(text) {
         }
     });
 }
+// Coordinates of frequently requested Baguio destinations, sourced from OpenStreetMap.
+// This local list keeps campus distance search usable if Photon is blocked or unavailable.
+// Labels are approximate points on the grounds, not pedestrian entrances.
+const HB_CAMPUS_LANDMARKS = [
+    {label:'University of Baguio, Baguio City',lat:16.41553,lng:120.59768,aliases:['ub','university of baguio']},
+    {label:'Saint Louis University - Main Campus, Baguio City',lat:16.41802,lng:120.59795,aliases:['slu','saint louis university','st louis university','slu main']},
+    {label:'University of the Cordilleras, Baguio City',lat:16.40857,lng:120.59774,aliases:['uc','university of the cordilleras']},
+    {label:'SM City Baguio',lat:16.40779,lng:120.59945,aliases:['sm baguio','sm city']},
+    {label:'Burnham Park, Baguio City',lat:16.40800,lng:120.59477,aliases:['burnham','burnham park']},
+    {label:'Baguio Cathedral',lat:16.41273,lng:120.59853,aliases:['cathedral','our lady of the atonement']},
+    {label:'Baguio City Hall',lat:16.41381,lng:120.59135,aliases:['city hall','baguio city hall']}
+];
+function hbNormalizeCampusTerm(value) {
+    return String(value||'').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g,'')
+        .replace(/[^a-z0-9]+/g,' ').trim().replace(/\s+/g,' ');
+}
+// Kept separate from general place search: general search suggestions may not have coordinates.
 function queueCampusSuggestions(text) {
+    const input=document.getElementById('campusDestination');
+    const parent=document.getElementById('campusResults');
+    const output=document.getElementById('campusDistanceResult');
+    if(!input || !parent || !output) return;
+    const raw=String(text||'').trim();
+    const needle=hbNormalizeCampusTerm(raw);
+    const timerKey='campusResults';
+    clearTimeout(hbPlaceTimers.get(timerKey));
+    const request=(hbPlaceRequests.get(timerKey)||0)+1;
+    hbPlaceRequests.set(timerKey,request);
     hbCampusPoint=null;
-    document.getElementById('campusDistanceResult').textContent='Select a destination from the suggestions to calculate an estimate.';
-    hbQueuePlaceSearch(text.trim().length>=3 ? `${text.trim()}, Baguio` : '', 'campusResults',place=>{
-        document.getElementById('campusDestination').value=place.label;
-        hbCampusPoint=Number.isFinite(place.lat)&&Number.isFinite(place.lng)?place:null;
-        updateCampusDistance();
+    parent.replaceChildren();
+    if(needle.length<2){
+        parent.classList.add('hidden');
+        output.textContent='Type a campus or landmark to see nearby suggestions.';
+        return;
+    }
+    output.textContent='Choose a destination from the suggestions to estimate straight-line distance.';
+    const local=HB_CAMPUS_LANDMARKS.filter(place=>{
+        const terms=[place.label,...(place.aliases||[])].map(hbNormalizeCampusTerm);
+        return terms.some(term=>term.includes(needle) || (needle.length>=3 && needle.includes(term)));
     });
+    const selectPlace=place=>{
+        if(request!==hbPlaceRequests.get(timerKey))return;
+        input.value=place.label;
+        hbCampusPoint={label:place.label,lat:Number(place.lat),lng:Number(place.lng)};
+        parent.replaceChildren();parent.classList.add('hidden');
+        updateCampusDistance();
+    };
+    const render=places=>{
+        if(request!==hbPlaceRequests.get(timerKey))return;
+        parent.replaceChildren();
+        const seen=new Set();
+        for(const place of places){
+            if(!Number.isFinite(Number(place.lat)) || !Number.isFinite(Number(place.lng)))continue;
+            const key=hbNormalizeCampusTerm(place.label);
+            if(seen.has(key))continue;
+            seen.add(key);
+            const button=document.createElement('button');
+            button.type='button';button.className='location-option';button.textContent=place.label;
+            button.addEventListener('click',()=>selectPlace(place));
+            parent.append(button);
+            if(seen.size>=7)break;
+        }
+        if(!seen.size){
+            const status=document.createElement('p');
+            status.className='text-xs text-slate-500 p-2';
+            status.textContent='No matching destination yet. Try a more specific campus or landmark name.';
+            parent.append(status);
+        }
+        parent.classList.remove('hidden');
+    };
+    // Reliable offline campus suggestions appear instantly; the online results are optional.
+    render(local);
+    // A full exact landmark name can produce a result even without an extra click.
+    const exact=local.find(place=>[place.label,...(place.aliases||[])]
+        .map(hbNormalizeCampusTerm).some(term=>term===needle));
+    if(exact){hbCampusPoint={label:exact.label,lat:exact.lat,lng:exact.lng};updateCampusDistance();}
+    if(needle.length<3)return;
+    const timer=setTimeout(async()=>{
+        try{
+            // Search what the student actually typed. Appending ', Baguio' used to
+            // prevent the built-in fallback from matching its own landmark labels.
+            const results=await hbSearchPlaces(raw);
+            if(request!==hbPlaceRequests.get(timerKey))return;
+            // Nearby Philippine results only: prevent unrelated places abroad or far away.
+            const nearby=results.filter(place=>
+                Number.isFinite(place.lat)&&Number.isFinite(place.lng)&&
+                hbStraightLineKm({lat:16.4123,lng:120.5960},place)<=22);
+            render([...local,...nearby]);
+        }catch(_){/* Already-rendered offline destinations remain selectable. */}
+    },700);
+    hbPlaceTimers.set(timerKey,timer);
 }
 function hbStraightLineKm(a,b) {
     const rad=n=>n*Math.PI/180;
@@ -203,16 +286,22 @@ function hbStraightLineKm(a,b) {
 }
 function updateCampusDistance() {
     const output=document.getElementById('campusDistanceResult');
-    const dorm=activeDormViewing;
-    if (!output) return;
-    if (!hbCampusPoint || !Number.isFinite(dorm?.lat) || !Number.isFinite(dorm?.lng)) {
-        output.textContent='A property map pin and a selected destination are needed to estimate distance.';return;
+    const dorm=typeof activeDormViewing!=='undefined' ? activeDormViewing : null;
+    if(!output)return;
+    if(!hbCampusPoint || !Number.isFinite(hbCampusPoint.lat) || !Number.isFinite(hbCampusPoint.lng)){
+        output.textContent='Select a campus or landmark from the suggestions.';
+        return;
     }
-    const km=hbStraightLineKm({lat:dorm.lat,lng:dorm.lng},hbCampusPoint);
-    const walk=Math.max(1,Math.ceil(km/4.5*60));
-    output.textContent=`≈ ${km.toFixed(1)} km in a straight line • about ${walk} min at normal walking pace (actual routes and hills differ).`;
+    // Supabase/JSON imports may store coordinates as numeric strings.
+    const lat=dorm?.lat==null || dorm.lat==='' ? NaN : Number(dorm.lat);
+    const lng=dorm?.lng==null || dorm.lng==='' ? NaN : Number(dorm.lng);
+    if(!Number.isFinite(lat)||!Number.isFinite(lng)||Math.abs(lat)>90||Math.abs(lng)>180){
+        output.textContent='Distance unavailable: this listing does not have a valid map pin. Ask the landlord to set its exact location.';
+        return;
+    }
+    const km=hbStraightLineKm({lat,lng},hbCampusPoint);
+    output.textContent=`Approximately ${km<0.1?Math.round(km*1000)+' m':km.toFixed(2)+' km'} straight-line distance to ${hbCampusPoint.label}. Walking distance and time may differ due to roads and Baguio terrain.`;
 }
-
 function updateRoomMoveInHint() {
     const input=document.getElementById('roomPreferredMoveIn'),out=document.getElementById('roomMoveInHint');
     const room=activeDormViewing?.rooms[selectedRoomIndex];
