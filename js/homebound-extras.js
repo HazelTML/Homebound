@@ -437,6 +437,7 @@ function renderAdvanceChatStatuses() {
             : record.status==='Alternative Offered' ? `Owner offers ${record.offeredStart} to ${record.offeredEnd} checkout.${record.offerMessage?' '+record.offerMessage:''}`
             : record.status==='Declined' ? 'Request declined. You can message the owner for other dates.'
             : record.status==='Fulfilled' ? 'Your scheduled rental has started.'
+            : record.status==='Pending' && record.acceptedOfferAt ? 'You accepted the offered dates. Awaiting the landlord’s final approval or decline.'
             : 'Awaiting owner review.';
         if(record.status==='Alternative Offered') {
           const actions=document.createElement('div');actions.className='flex gap-2 mt-2';
@@ -464,7 +465,7 @@ async function refreshStudentAdvanceStatuses() {
                 : hbDemoAdvance.find(p=>p.id===r.id);
             if(data?.status){
               r.status=data.status;r.offeredStart=data.offered_start||data.offeredStart||null;r.offeredEnd=data.offered_end||data.offeredEnd||null;
-              r.offerMessage=data.offer_message||data.offerMessage||'';r.activated=Boolean(data.activated||data.activated_tenancy_id);
+              r.offerMessage=data.offer_message||data.offerMessage||'';r.acceptedOfferAt=data.student_accepted_offer_at||data.acceptedOfferAt||null;r.activated=Boolean(data.activated||data.activated_tenancy_id);
               if(data.move_in_date)r.moveIn=data.move_in_date;
               if(data.move_out_date)r.moveOut=data.move_out_date;
               if(data.conversation_id)r.conversationId=data.conversation_id;
@@ -489,13 +490,14 @@ async function respondAdvanceOffer(id,accept) {
       else {
         const item=hbDemoAdvance.find(r=>r.id===id);
         if(!item||item.status!=='Alternative Offered')throw Error('This offer is no longer available.');
-        if(accept){item.moveIn=item.offeredStart;item.moveOut=item.offeredEnd;item.status='Pending';}
+        if(accept){item.moveIn=item.offeredStart;item.moveOut=item.offeredEnd;item.acceptedOfferStart=item.offeredStart;item.acceptedOfferEnd=item.offeredEnd;item.acceptedOfferAt=new Date().toISOString();item.offeredStart=null;item.offeredEnd=null;item.offerMessage='';item.status='Pending';}
         else item.status='Declined';
         const c=demoConversations.find(c=>c.id===item.conversationId);
         c?.messages.push({id:crypto.randomUUID(),sender:'student',body:accept?'I accept the offered dates. Please review my updated request.':'I decline the offered dates.',created_at:new Date().toISOString()});
         if(c){c.updatedAt=new Date().toISOString();saveDemoConversations();}
         hbSaveDemoAdvance();
       }
+      if(accept && !HomeboundStore.configured) { const local=hbStudentAdvanceRecords.find(r=>r.id===id); if(local) local.acceptedOfferAt=new Date().toISOString(); }
       await refreshStudentAdvanceStatuses();await refreshStudentChat();
       showToast(accept?'New dates sent for owner review.':'Offer declined.','success');
     }catch(e){showToast(`Could not respond: ${e.message}`,'error');}
@@ -541,17 +543,24 @@ function hbReservationRow(r) {
     const monthlyRent = r.monthly_rent || r.monthlyRent;
     const dueDay = r.due_day || r.dueDay;
     const id = escHtml(String(r.id));
+    const acceptedOfferAt = r.student_accepted_offer_at || r.acceptedOfferAt || null;
+    const acceptedOffer = Boolean(acceptedOfferAt);
     let actions = '';
     if (status === 'Pending' || status === 'Pending Approval') {
         actions = `
           <button type="button" class="hb-resv-action is-approve" title="Approve and set rent terms" aria-label="Approve and set rent terms" onclick="openReservationReview('${id}','Approved')"><i class="fa-solid fa-check" aria-hidden="true"></i></button>
-          <button type="button" class="hb-resv-action is-offer" title="Offer alternative dates" aria-label="Offer alternative dates" onclick="openReservationReview('${id}','Alternative Offered')"><i class="fa-solid fa-calendar-plus" aria-hidden="true"></i></button>
+          ${!acceptedOffer ? `<button type="button" class="hb-resv-action is-offer" title="Offer alternative dates" aria-label="Offer alternative dates" onclick="openReservationReview('${id}','Alternative Offered')"><i class="fa-solid fa-calendar-plus" aria-hidden="true"></i></button>` : ''}
           <button type="button" class="hb-resv-action is-decline" title="Decline reservation" aria-label="Decline reservation" onclick="reviewAdvanceReservation('${id}','Declined')"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>`;
+    } else if (status === 'Alternative Offered') {
+        // The owner may withdraw an offer while the student is still deciding.
+        // Keep the waiting badge and offered-date details unchanged.
+        actions = `<button type="button" class="hb-resv-action is-decline" title="Cancel reservation and alternative-date offer" aria-label="Cancel reservation and alternative-date offer" onclick="reviewAdvanceReservation('${id}','Cancelled')"><i class="fa-solid fa-ban" aria-hidden="true"></i></button>`;
     } else if (status === 'Declined') {
         actions = `<button type="button" class="hb-resv-action is-offer" title="Offer new dates" aria-label="Offer new dates" onclick="openReservationReview('${id}','Alternative Offered')"><i class="fa-solid fa-calendar-plus" aria-hidden="true"></i></button>`;
-    } else if (status === 'Approved' && !monthlyRent) {
-        actions = `<button type="button" class="hb-resv-action is-offer" title="Set missing rent terms" aria-label="Set missing rent terms" onclick="openReservationReview('${id}','Finalize Rent')"><i class="fa-solid fa-file-invoice-dollar" aria-hidden="true"></i></button>`;
-    } else if (status === 'Approved' && !r.activated_tenancy_id) {
+    } else if (status === 'Approved') {
+        // Reservation History: the only owner action on an approved reservation is Cancel.
+        // Rent terms already belong to the reservation and are still available in
+        // the separate tenant-assignment workflow; no assignment shortcut here.
         actions = `<button type="button" class="hb-resv-action is-decline" title="Cancel reservation" aria-label="Cancel reservation" onclick="reviewAdvanceReservation('${id}','Cancelled')"><i class="fa-solid fa-ban" aria-hidden="true"></i></button>`;
     }
 
@@ -566,13 +575,14 @@ function hbReservationRow(r) {
         <div class="hb-resv-info-row"><i class="fa-regular fa-calendar-days" aria-hidden="true"></i><span>${escHtml(start || '—')} to ${escHtml(end || '—')} <span class="text-slate-400">(checkout)</span></span></div>
         ${phone ? `<div class="hb-resv-info-row"><i class="fa-solid fa-phone" aria-hidden="true"></i><span>${escHtml(phone)}</span></div>` : ''}
         ${r.activated_tenancy_id ? `<div class="hb-resv-extra"><i class="fa-solid fa-circle-check" aria-hidden="true"></i> Rental active</div>` : ''}
-        ${status === 'Alternative Offered' ? `<div class="hb-resv-extra"><strong>Alternative dates:</strong> ${escHtml(hbReservationDisplayDate(r.offered_start || r.offeredStart))} to ${escHtml(hbReservationDisplayDate(r.offered_end || r.offeredEnd))} · Awaiting student</div>` : ''}
+        ${acceptedOffer && ['Pending','Pending Approval'].includes(status) ? `<div class="hb-resv-extra border border-emerald-200 bg-emerald-50 rounded-lg p-2.5 text-emerald-900" role="status"><i class="fa-solid fa-circle-check mr-1" aria-hidden="true"></i><strong>Student accepted alternative dates</strong><span class="block text-xs mt-1">${escHtml(hbReservationDisplayDate(r.student_accepted_offer_start || r.acceptedOfferStart || r.move_in_date || r.moveIn))} to ${escHtml(hbReservationDisplayDate(r.student_accepted_offer_end || r.acceptedOfferEnd || r.move_out_date || r.moveOut))} · Awaiting your final approval</span></div>` : ''}
+        ${status === 'Alternative Offered' ? `<div class="hb-resv-extra"><span role="status" class="inline-flex items-center rounded-full border border-slate-300 bg-white px-2.5 py-1 mb-2 text-[10px] font-bold text-slate-700"><i class="fa-regular fa-clock mr-1.5" aria-hidden="true"></i>Waiting for student's approval</span><div><strong>Alternative dates:</strong> ${escHtml(hbReservationDisplayDate(r.offered_start || r.offeredStart))} to ${escHtml(hbReservationDisplayDate(r.offered_end || r.offeredEnd))} · Awaiting student</div></div>` : ''}
         ${status === 'Approved' && monthlyRent ? `<div class="hb-resv-extra"><strong>Scheduled rental:</strong> ${formatPeso(monthlyRent)} / month${dueDay ? ` · Due day ${escHtml(String(dueDay))}` : ''}</div>` : ''}
       </div>
-      <div class="hb-resv-card-bottom">
-        <span class="hb-resv-action-label">${['Pending', 'Pending Approval'].includes(status) ? 'Review request' : actions ? 'Manage request' : 'Record available'}</span>
+      ${status === 'Cancelled' || status.startsWith('Cancelled ') ? '' : `<div class="hb-resv-card-bottom">
+        <span class="hb-resv-action-label">${acceptedOffer && ['Pending','Pending Approval'].includes(status) ? 'Final decision required' : ['Pending', 'Pending Approval'].includes(status) ? 'Review request' : actions ? 'Manage request' : 'Record available'}</span>
         <div class="hb-resv-actions">${actions || '<i class="fa-solid fa-check-circle text-slate-300" aria-hidden="true"></i>'}</div>
-      </div>
+      </div>`}
     </article>`;
 }
 function hbRenderOwnerReservations() {
@@ -580,9 +590,9 @@ function hbRenderOwnerReservations() {
     const historyTarget = document.getElementById('advanceOwnerList');
     if (!pendingTarget || !historyTarget) return;
     const records = Array.isArray(hbAdvanceOwnerRecords) ? hbAdvanceOwnerRecords : [];
-    const pending = records.filter(r => ['Pending', 'Pending Approval'].includes(r.status || 'Pending'))
-        .sort((a,b) => hbReservationTime(b) - hbReservationTime(a));
-    const history = records.filter(r => !['Pending', 'Pending Approval'].includes(r.status || 'Pending'));
+    const pending = records.filter(r => ['Pending', 'Pending Approval', 'Alternative Offered'].includes(r.status || 'Pending'))
+        .sort((a,b) => new Date(b.student_accepted_offer_at || b.acceptedOfferAt || b.created_at || b.createdAt || 0).getTime() - new Date(a.student_accepted_offer_at || a.acceptedOfferAt || a.created_at || a.createdAt || 0).getTime());
+    const history = records.filter(r => !['Pending', 'Pending Approval', 'Alternative Offered'].includes(r.status || 'Pending'));
     const filtered = history.filter(hbReservationHistoryMatches).sort((a, b) => {
         // Approved requests remain first, regardless of the other records' dates.
         const aApproved = a.status === 'Approved' ? 1 : 0;
@@ -622,11 +632,16 @@ function openReservationReview(id,action) {
     document.getElementById('reservationReviewId').value=id;
     document.getElementById('reservationReviewAction').value=action;
     const isApproval=action==='Approved'||action==='Finalize Rent';
-    document.getElementById('reservationReviewTitle').textContent=action==='Finalize Rent'?'Complete rent details':isApproval?'Approve and schedule rental':'Offer alternative dates';
+    if (action === 'Alternative Offered' && (record.student_accepted_offer_at || record.acceptedOfferAt)) {
+        showToast('Student already accepted the offered dates. Approve or decline this request.', 'error'); return;
+    }
+    document.getElementById('reservationReviewTitle').textContent=action==='Finalize Rent'?'Complete rent details':isApproval?'Approve and record rent terms':'Offer alternative dates';
     document.getElementById('reservationReviewSummary').textContent=`${record.student_name||record.studentName} · ${record.room_name||record.roomName} · ${hbReservationDisplayDate(record.move_in_date||record.moveIn)} to ${hbReservationDisplayDate(record.move_out_date||record.moveOut)}`;
     document.getElementById('reservationApprovalFields').classList.toggle('hidden',!isApproval);
     document.getElementById('reservationOfferFields').classList.toggle('hidden',isApproval);
-    document.getElementById('reservationMonthlyRent').value=record.monthly_rent||'';
+    const property = (typeof getOwnerListings === 'function' ? getOwnerListings() : []).find(p => String(p.id)===String(record.listing_id || record.listingId));
+    const room = property?.rooms?.find(x=>x.name===(record.room_name || record.roomName));
+    document.getElementById('reservationMonthlyRent').value=record.monthly_rent ?? record.monthlyRent ?? (Number(room?.price)>0 ? room.price : '');
     document.getElementById('reservationDueDay').value=Number((record.move_in_date||record.moveIn||'').slice(-2))||1;
     const today=localDateISO(new Date());
     document.getElementById('reservationOfferStart').min=today;
@@ -666,7 +681,8 @@ async function reviewAdvanceReservation(id,status,payload={}) {
       if(!changed)throw Error('Reservation is no longer pending. Refresh.');
     }else{
       const item=hbDemoAdvance.find(r=>r.id===id);
-      if(!item || !((item.status==='Pending'&&status!=='Cancelled')||(item.status==='Declined'&&status==='Alternative Offered')||(item.status==='Approved'&&['Cancelled','Finalize Rent'].includes(status))))throw Error('Cannot review this request.');
+      if(!item || !((item.status==='Pending'&&status!=='Cancelled')||(item.status==='Declined'&&status==='Alternative Offered')||(item.status==='Approved'&&['Cancelled','Finalize Rent'].includes(status))||(item.status==='Alternative Offered'&&status==='Cancelled')))throw Error('Cannot review this request.');
+      if (item.status==='Pending' && item.acceptedOfferAt && status==='Alternative Offered') throw Error('Student accepted the proposed dates. Approve or decline this request.');
       if(status==='Finalize Rent'){item.monthlyRent=payload.monthlyRent;item.dueDay=payload.dueDay;}
       if(status==='Approved'){
         for(let d=item.moveIn;d<item.moveOut;d=hbCalNext(d)){

@@ -1038,7 +1038,7 @@
                     <select id="tenantRoom" class="input-editor" required onchange="updateTenantRoomRate()"></select>
                 </label>
                 <label class="font-semibold sm:col-span-2">Individual Bed Slot <span class="required-mark">*</span>
-                    <select id="tenantBedSlot" class="input-editor" required></select>
+                    <select id="tenantBedSlot" class="input-editor" required onchange="hbAutofillApprovedReservationTerms()"></select>
                 </label>
                 <label class="font-semibold sm:col-span-2">Tenant Full Name <span class="required-mark">*</span>
                     <input id="tenantFullName" class="input-editor" required minlength="2" maxlength="150" autocomplete="name" placeholder="e.g., Ana Dela Cruz"></label>
@@ -1053,11 +1053,12 @@
                     <input id="tenantDueDay" type="number" min="1" max="31" step="1" class="input-editor price-no-spinner" required value="5">
                 </label>
                 <label class="font-semibold sm:col-span-2">Agreed Monthly Rent (₱) <span class="required-mark">*</span>
-                    <input id="tenantMonthlyRent" type="number" min="1" max="10000000" step="1" class="input-editor price-no-spinner" required>
+                    <input id="tenantMonthlyRent" type="number" min="1" max="10000000" step="0.01" class="input-editor price-no-spinner" required>
                     <span class="block mt-1 text-slate-500 font-normal">Defaults to the advertised room price. Adjust to the amount agreed with this tenant.</span>
                 </label>
             </div>
             <p id="tenantAssignedFromHold" class="hidden bg-brand-50 border border-brand-200 text-brand-800 rounded-lg p-3 font-semibold"></p>
+            <div id="tenantFromApprovedReservation" class="hidden rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-emerald-900 leading-relaxed" role="status" aria-live="polite"></div>
             <p class="bg-amber-50 border border-amber-200 rounded-lg p-3 text-amber-900">Assigning a tenant occupies the selected bed slot and starts monthly rent tracking. Occupied beds cannot be reopened until their tenancy ends.</p>
             <div class="flex justify-end gap-2 border-t border-slate-100 pt-4">
                 <button type="button" onclick="closeModal('modalTenantAssignment')" class="px-4 py-2.5 border border-slate-300 rounded-lg font-semibold">Cancel</button>

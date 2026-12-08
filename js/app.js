@@ -634,12 +634,12 @@ function renderListingsGrid(items) {
             <!-- Image Header -->
             <div class="relative h-48 overflow-hidden bg-slate-100">
                 <img src="${safeImageUrl(dorm.mainImage)}" alt="${escHtml(dorm.title)}" class="w-full h-full object-cover group-hover:scale-105 transition duration-300">
-                <div class="absolute top-3 left-3 flex flex-col space-y-1">
-                    <span class="bg-slate-900/80 backdrop-blur-md text-white text-[10px] font-bold px-2.5 py-1 rounded-lg">
+                <div class="absolute top-3 left-3 flex flex-col items-start space-y-1">
+                    <span class="inline-flex w-fit max-w-full self-start whitespace-nowrap bg-slate-900/80 backdrop-blur-md text-white text-[10px] font-bold px-2.5 py-1 rounded-lg">
                         ${escHtml(dorm.type)}
                     </span>
-                    <span class="bg-brand-600/90 text-white text-[10px] font-bold px-2.5 py-1 rounded-lg shadow-sm">
-                        ${escHtml(dorm.rooms.some(r => isRoomAvailable(r.status)) ? 'Available' : dorm.rooms.some(r=>nextExpectedAvailability(dorm,r)) ? 'Upcoming vacancy' : 'Full / Occupied')}
+                    <span class="inline-flex w-fit max-w-full self-start whitespace-nowrap ${dorm.rooms.some(r => isRoomAvailable(r.status)) ? 'bg-brand-600/90' : 'bg-rose-600/90'} text-white text-[10px] font-bold px-2.5 py-1 rounded-lg shadow-sm">
+                        ${escHtml(dorm.rooms.some(r => isRoomAvailable(r.status)) ? 'Available' : 'Fully Occupied')}
                     </span>
                 </div>
                 <div class="absolute bottom-2 right-2 bg-slate-900/70 text-white text-[10px] px-2 py-0.5 rounded backdrop-blur-sm">
@@ -1338,6 +1338,105 @@ function updateTenantRoomChoices(preferred = null) {
     if (preferred && rooms.some(r=>r.name===preferred)) roomSelect.value=preferred;
     updateTenantRoomRate();
 }
+// A reservation's agreed rental terms are the source of truth when an owner
+// opens tenant assignment for that same property, room, and individual bed.
+// Approved future reservations still activate via the existing scheduled RPC;
+// opening this form must never start rent or occupy the bed early.
+let hbTenantReservationContextId = null;
+function hbPreviousCheckoutDay(iso) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(iso || ''))) return '';
+    const day = new Date(`${iso}T00:00:00Z`);
+    if (Number.isNaN(day.getTime())) return '';
+    day.setUTCDate(day.getUTCDate() - 1);
+    return day.toISOString().slice(0,10);
+}
+function hbAutofillApprovedReservationTerms(preferredId = null) {
+    const banner = document.getElementById('tenantFromApprovedReservation');
+    const listingId = document.getElementById('tenantListing')?.value;
+    const roomName = document.getElementById('tenantRoom')?.value;
+    const bedId = document.getElementById('tenantBedSlot')?.value;
+    const previouslyLinked = Boolean(hbTenantReservationContextId);
+    const matches = typeof hbAdvanceOwnerRecords !== 'undefined' && Array.isArray(hbAdvanceOwnerRecords)
+      ? hbAdvanceOwnerRecords : [];
+    const r = matches.find(row => row.status === 'Approved' &&
+      (!preferredId || String(row.id) === String(preferredId)) &&
+      String(row.listing_id || row.listingId) === String(listingId) &&
+      String(row.room_name || row.roomName) === String(roomName) &&
+      String(row.bed_slot || row.bedSlot) === String(bedId) &&
+      !(row.activated_tenancy_id || row.activated) &&
+      Number(row.monthly_rent ?? row.monthlyRent)>0 &&
+      Number.isInteger(Number(row.due_day ?? row.dueDay)));
+    hbTenantReservationContextId = r ? String(r.id) : null;
+    if (banner) { banner.classList.toggle('hidden', !r); banner.textContent=''; }
+    const submit = document.getElementById('tenantAssignSubmit');
+    const rent = document.getElementById('tenantMonthlyRent');
+    const due = document.getElementById('tenantDueDay');
+    if (rent) rent.readOnly = Boolean(r);
+    if (due) due.readOnly = Boolean(r);
+    if (!r) {
+        if (previouslyLinked) {
+            document.getElementById('tenantFullName').value='';
+            document.getElementById('tenantPhone').value='';
+            document.getElementById('tenantEmail').value='';
+            document.getElementById('tenantMoveIn').value=currentPhilippineDate();
+            document.getElementById('tenantPlannedEnd').value='';
+            const listing = getOwnerListings().find(d=>String(d.id)===String(listingId));
+            const room = listing?.rooms.find(x=>x.name===roomName);
+            if (rent) rent.value = room ? String(Number(room.price)) : '';
+            if (due) due.value=String(Number(currentPhilippineDate().slice(8,10)));
+        }
+        if (submit) submit.disabled=false;
+        return false;
+    }
+    const start = String(r.move_in_date || r.moveIn || '');
+    const checkout = String(r.move_out_date || r.moveOut || '');
+    const monthly = Number(r.monthly_rent ?? r.monthlyRent);
+    const dueDay = Number(r.due_day ?? r.dueDay);
+    document.getElementById('tenantFullName').value = r.student_name || r.studentName || '';
+    document.getElementById('tenantPhone').value = r.student_phone || r.studentPhone || '';
+    document.getElementById('tenantEmail').value = r.student_email || r.studentEmail || '';
+    if (start) document.getElementById('tenantMoveIn').value = start;
+    const planned = document.getElementById('tenantPlannedEnd');
+    const endDay = hbPreviousCheckoutDay(checkout);
+    if (planned && endDay) { planned.min = start > currentPhilippineDate() ? start : currentPhilippineDate(); planned.value = endDay; }
+    if (rent && Number.isFinite(monthly) && monthly > 0) rent.value = String(monthly);
+    if (due && Number.isInteger(dueDay) && dueDay >= 1 && dueDay <= 31) due.value = String(dueDay);
+    const future = start > currentPhilippineDate();
+    if (banner) {
+        banner.innerHTML = `<strong><i class="fa-solid fa-file-invoice-dollar" aria-hidden="true"></i> Agreed reservation rent terms</strong>`+
+          `<span class="block mt-1">${escHtml(r.student_name || r.studentName || 'Student')} · ${escHtml(roomName)} / ${escHtml(bedId)}</span>`+
+          `<span class="block">${escHtml(typeof formatPeso === 'function' ? formatPeso(monthly) : '₱'+monthly)} per month · Due day ${escHtml(String(dueDay))}</span>`+
+          `<span class="block mt-1">Reserved stay: ${escHtml(start)} to ${escHtml(checkout)} (checkout)</span>`+
+          `<span class="block mt-2 font-semibold">${future ? 'Scheduled tenancy activates automatically at move-in. Manual assignment is disabled until that date.' : 'Move-in date reached: assignment may be completed if the scheduled activation has not already created the tenancy.'}</span>`;
+    }
+    if (submit) submit.disabled = future;
+    return true;
+}
+function openTenantAssignmentFromReservation(reservationId) {
+    const records = typeof hbAdvanceOwnerRecords !== 'undefined' ? hbAdvanceOwnerRecords : [];
+    const reservation = records.find(r=>String(r.id)===String(reservationId) && r.status==='Approved' && !(r.activated_tenancy_id || r.activated));
+    if (!reservation) { showToast('This reservation is no longer awaiting move-in.', 'error'); return; }
+    const propertyId = reservation.listing_id || reservation.listingId;
+    const roomName = reservation.room_name || reservation.roomName;
+    const bedId = reservation.bed_slot || reservation.bedSlot;
+    openTenantAssignmentModal(null, propertyId);
+    const modal = document.getElementById('modalTenantAssignment');
+    if (!modal || modal.classList.contains('hidden')) return;
+    const room = document.getElementById('tenantRoom');
+    if (![...room.options].some(o=>o.value===roomName)) {
+        closeModal('modalTenantAssignment');
+        showToast('The reserved room is no longer assignable. Check its tenancy status.', 'error');return;
+    }
+    room.value=roomName;
+    updateTenantRoomRate();
+    const bed = document.getElementById('tenantBedSlot');
+    if (![...bed.options].some(o=>o.value===bedId)) {
+        closeModal('modalTenantAssignment');
+        showToast('The reserved bed is no longer assignable. It may already be occupied.', 'error');return;
+    }
+    bed.value=bedId;
+    hbAutofillApprovedReservationTerms(reservationId);
+}
 function updateTenantRoomRate() {
     const listing = getOwnerListings().find(d=>d.id===document.getElementById('tenantListing').value);
     const room = listing?.rooms.find(r=>r.name===document.getElementById('tenantRoom').value);
@@ -1346,6 +1445,7 @@ function updateTenantRoomRate() {
     const available = room ? displayBedSlots(room).filter(b=>b.status==='Available') : [];
     select.innerHTML = available.length ? available.map(b => `<option value="${escHtml(b.id)}">${escHtml(b.id.replace('bed-','Bed '))} — Available</option>`).join('')
         : '<option value="">No vacant beds</option>';
+    if (document.getElementById('modalTenantAssignment') && !document.getElementById('modalTenantAssignment').classList.contains('hidden')) hbAutofillApprovedReservationTerms();
 }
 function openTenantAssignmentModal(holdIndex = null, preferredListingId = null) {
     // Starting a new assignment resets any return path from a previous session.
@@ -1371,6 +1471,12 @@ function openTenantAssignmentModal(holdIndex = null, preferredListingId = null) 
         showToast('The selected room has no available rental slots.', 'error'); return;
     }
     document.getElementById('tenantAssignmentForm').reset();
+    hbTenantReservationContextId = null;
+    const acceptedBanner = document.getElementById('tenantFromApprovedReservation');
+    if (acceptedBanner) acceptedBanner.classList.add('hidden');
+    document.getElementById('tenantMonthlyRent').readOnly = false;
+    document.getElementById('tenantDueDay').readOnly = false;
+    document.getElementById('tenantAssignSubmit').disabled = false;
     pendingRentalHoldId = hold?.id || null;
     select.innerHTML = available.map(d=>`<option value="${escHtml(d.id)}">${escHtml(d.title)}</option>`).join('');
     select.value=propertyId;
@@ -1399,6 +1505,7 @@ function openTenantAssignmentModal(holdIndex = null, preferredListingId = null) 
     select.disabled=Boolean(hold);
     document.getElementById('tenantRoom').disabled=Boolean(hold);
     document.getElementById('modalTenantAssignment').classList.remove('hidden');
+    if (!hold) hbAutofillApprovedReservationTerms();
 }
 function updateDemoRoomOccupancy(listingId,roomName) {
     const listing=dormsData.find(d=>d.id===listingId);
@@ -1462,13 +1569,31 @@ async function submitTenantAssignment(event) {
         monthlyRent:Number(document.getElementById('tenantMonthlyRent').value),
         holdId:pendingRentalHoldId,
         plannedEndDate: document.getElementById('tenantPlannedEnd')?.value || null};
+    const approvedMatch = (typeof hbAdvanceOwnerRecords !== 'undefined' ? hbAdvanceOwnerRecords : []).find(r =>
+        r.status==='Approved' && !(r.activated_tenancy_id || r.activated) &&
+        String(r.listing_id || r.listingId)===String(id) &&
+        String(r.room_name || r.roomName)===String(roomName) &&
+        String(r.bed_slot || r.bedSlot)===String(bedSlot));
+    if (approvedMatch) {
+        const agreedStart=String(approvedMatch.move_in_date||approvedMatch.moveIn||'');
+        const agreedEnd=String(approvedMatch.move_out_date||approvedMatch.moveOut||'');
+        if (currentPhilippineDate() < agreedStart) {
+            showToast('This approved reservation activates automatically on its move-in date. Do not assign it early.', 'error');return;
+        }
+        if (payload.startDate!==agreedStart || payload.plannedEndDate!==hbPreviousCheckoutDay(agreedEnd) ||
+            payload.email.toLowerCase()!==String(approvedMatch.student_email||approvedMatch.studentEmail||'').toLowerCase() ||
+            Math.abs(payload.monthlyRent - Number(approvedMatch.monthly_rent ?? approvedMatch.monthlyRent))>0.001 ||
+            payload.dueDay!==Number(approvedMatch.due_day ?? approvedMatch.dueDay)) {
+            showToast('Keep the approved reservation dates, student and rent terms unchanged when assigning this bed.', 'error');return;
+        }
+    }
     if (!payload.plannedEndDate) {showToast('Expected move-out date is required for future vacancy records.', 'error');return;}
     if (payload.plannedEndDate < currentPhilippineDate() || payload.plannedEndDate > localDateISO(new Date(Date.now()+730*86400000))) {showToast('Expected move-out date must be within the next two years.','error');return;}
     if (payload.plannedEndDate && payload.plannedEndDate < payload.startDate) {
         showToast('Expected move-out must not be before the move-in date.','error');return;
     }
     if (payload.phone.length<7 || !Number.isInteger(payload.dueDay) ||
-        payload.dueDay<1 || payload.dueDay>31 || !Number.isInteger(payload.monthlyRent) ||
+        payload.dueDay<1 || payload.dueDay>31 || (!Number.isFinite(payload.monthlyRent) || Math.round(payload.monthlyRent*100)/100 !== payload.monthlyRent) ||
         payload.monthlyRent<=0 || payload.monthlyRent>10000000) {
         showToast('Check the tenant phone, due day and monthly rent.', 'error');return;
     }
@@ -2089,12 +2214,12 @@ function renderAdminListings() {
             <div class="relative h-48 overflow-hidden bg-slate-100">
                 <img src="${safeImageUrl(d.mainImage)}" alt="${escHtml(d.title)}" loading="lazy"
                     class="w-full h-full object-cover group-hover:scale-105 transition duration-300">
-                <div class="absolute top-3 left-3 flex flex-col space-y-1">
-                    <span class="bg-slate-900/80 backdrop-blur-md text-white text-[10px] font-bold px-2.5 py-1 rounded-lg">
+                <div class="absolute top-3 left-3 flex flex-col items-start space-y-1">
+                    <span class="inline-flex w-fit max-w-full self-start whitespace-nowrap bg-slate-900/80 backdrop-blur-md text-white text-[10px] font-bold px-2.5 py-1 rounded-lg">
                         ${escHtml(d.type)}
                     </span>
-                    <span class="bg-brand-600/90 text-white text-[10px] font-bold px-2.5 py-1 rounded-lg shadow-sm">
-                        ${escHtml(hasAvailable ? 'Available' : d.rooms.some(r=>nextExpectedAvailability(d,r)) ? 'Upcoming vacancy' : 'Full / Occupied')}
+                    <span class="inline-flex w-fit max-w-full self-start whitespace-nowrap ${hasAvailable ? 'bg-brand-600/90' : 'bg-rose-600/90'} text-white text-[10px] font-bold px-2.5 py-1 rounded-lg shadow-sm">
+                        ${escHtml(hasAvailable ? 'Available' : 'Fully Occupied')}
                     </span>
                 </div>
                 <div class="absolute bottom-2 right-2 bg-slate-900/70 text-white text-[10px] px-2 py-0.5 rounded backdrop-blur-sm">
