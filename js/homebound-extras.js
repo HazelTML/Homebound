@@ -390,14 +390,16 @@ async function submitAdvanceReservation(event) {
         }
         records.push({id:result.id,token:payload.token,listingId:listing.id,title:listing.title,createdAt:new Date().toISOString(),
             conversationId:result.conversationId||null,
-            roomName:room.name,bedSlot:bed.id,moveIn:payload.moveIn,moveOut:payload.moveOut,status:'Pending'});
+            roomName:room.name,bedSlot:bed.id,moveIn:payload.moveIn,moveOut:payload.moveOut,status:'Pending',
+            statusChangedAt:new Date().toISOString()});
         if(!HomeboundStore.configured){
           let conversation=demoConversations.find(c=>c.id===payload.conversationId);
           if(!conversation){conversation={id:crypto.randomUUID(),listingId:listing.id,updatedAt:new Date().toISOString(),messages:[]};demoConversations.unshift(conversation);}
           conversation.messages.push({id:crypto.randomUUID(),sender:'student',body:`Advance reservation requested: ${room.name}, ${bed.id} (move-in ${payload.moveIn}, move-out ${payload.moveOut}).`,created_at:new Date().toISOString()});
           const rec=records[records.length-1];rec.conversationId=conversation.id;
           localStorage.setItem('homebound-chat-'+listing.id,JSON.stringify({id:conversation.id,token:payload.chatToken,seenOwnerIds:[]}));
-          hbDemoAdvance.push({...payload,id:result.id,conversationId:conversation.id,status:'Pending',createdAt:new Date().toISOString()});
+          hbDemoAdvance.push({...payload,id:result.id,conversationId:conversation.id,status:'Pending',
+            createdAt:new Date().toISOString(),statusChangedAt:new Date().toISOString()});
           hbSaveDemoAdvance();
           saveDemoConversations();
         }
@@ -413,12 +415,25 @@ async function submitAdvanceReservation(event) {
 // Private, browser-scoped advance request status cards inside the corresponding
 // student conversation. No reservation details are exposed to other students.
 let hbStudentAdvanceRecords = [];
+// Use the status-decision time, not the original request time, for a review outcome.
+// This lets new student/owner chat messages appear *after* older reservation notices.
+function hbAdvanceNoticeTime(record) {
+    const raw = record.statusChangedAt || record.status_changed_at ||
+        (record.status === 'Pending' && record.acceptedOfferAt ? record.acceptedOfferAt : null) ||
+        record.createdAt || record.created_at || null;
+    const ms = raw ? Date.parse(raw) : NaN;
+    return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+}
 function renderAdvanceChatStatuses() {
     const box=document.getElementById('liveChatMessages');
     if(!box) return;
     box.querySelectorAll('[data-hb-advance-notice]').forEach(node=>node.remove());
     if (!studentChatListingId || document.getElementById('liveChatDrawer')?.classList.contains('hidden')) return;
     const relevant=hbStudentAdvanceRecords.filter(r=>r.listingId===studentChatListingId);
+    if(relevant.length && box.children.length===1 && box.firstElementChild?.tagName==='P') {
+        // The empty-chat hint should not be shown above an existing status notification.
+        box.firstElementChild.remove();
+    }
     for(const record of relevant.slice(-8)) {
         const card=document.createElement('div');
         card.dataset.hbAdvanceNotice='true';
@@ -449,9 +464,27 @@ function renderAdvanceChatStatuses() {
           card.append(actions);
         }
         card.append(heading,details,context);
-        if(record.createdAt || record.created_at){const time=document.createElement('time');time.dateTime=record.createdAt||record.created_at;time.className='block mt-2 text-[10px] text-slate-500';time.textContent='Requested '+hbChatTimestamp(time.dateTime);card.append(time);}
+        const eventAt=hbAdvanceNoticeTime(record);
+        if(eventAt) {
+            card.dataset.hbTimelineTime=eventAt;
+            const time=document.createElement('time');
+            time.dateTime=eventAt;
+            time.className='block mt-2 text-[10px] text-slate-500';
+            const initial = (record.status||'Pending')==='Pending' && !record.acceptedOfferAt;
+            time.textContent=`${initial ? 'Requested' : 'Updated'} ${hbChatTimestamp(eventAt)}`;
+            card.append(time);
+        }
         box.append(card);
     }
+    // The normal chat bubbles already contain <time datetime="..."> elements.
+    // Sort both kinds of children together rather than pinning notices to the bottom.
+    // Stable ties preserve the existing message/notification order.
+    const ordered=[...box.children].map((node,index)=>{
+        const raw=node.dataset.hbTimelineTime || node.querySelector('time[datetime]')?.dateTime || '';
+        const parsed=raw ? Date.parse(raw) : NaN;
+        return {node,index,time:Number.isFinite(parsed)?parsed:Number.NEGATIVE_INFINITY};
+    }).sort((a,b)=>a.time-b.time || a.index-b.index);
+    box.replaceChildren(...ordered.map(entry=>entry.node));
     if(relevant.length) box.scrollTop=box.scrollHeight;
 }
 async function refreshStudentAdvanceStatuses() {
@@ -464,12 +497,17 @@ async function refreshStudentAdvanceStatuses() {
             const data=HomeboundStore.configured ? await HomeboundStore.getAdvanceStatus(r.id,r.token)
                 : hbDemoAdvance.find(p=>p.id===r.id);
             if(data?.status){
+              const changed = Boolean(r.status && r.status !== data.status);
               r.status=data.status;r.offeredStart=data.offered_start||data.offeredStart||null;r.offeredEnd=data.offered_end||data.offeredEnd||null;
               r.offerMessage=data.offer_message||data.offerMessage||'';r.acceptedOfferAt=data.student_accepted_offer_at||data.acceptedOfferAt||null;r.activated=Boolean(data.activated||data.activated_tenancy_id);
               if(data.move_in_date)r.moveIn=data.move_in_date;
               if(data.move_out_date)r.moveOut=data.move_out_date;
               if(data.conversation_id)r.conversationId=data.conversation_id;
               if(!r.createdAt && data.created_at)r.createdAt=data.created_at;
+              // Live Supabase returns the exact decision time after the migration.
+              // Demo/older setups use the first observed change, never each poll time.
+              r.statusChangedAt=data.status_changed_at||data.statusChangedAt||
+                (changed ? new Date().toISOString() : r.statusChangedAt||r.createdAt||null);
             }
         }catch(err){ console.warn('Advance request status temporarily unavailable',err.message); }
     }
@@ -490,8 +528,10 @@ async function respondAdvanceOffer(id,accept) {
       else {
         const item=hbDemoAdvance.find(r=>r.id===id);
         if(!item||item.status!=='Alternative Offered')throw Error('This offer is no longer available.');
-        if(accept){item.moveIn=item.offeredStart;item.moveOut=item.offeredEnd;item.acceptedOfferStart=item.offeredStart;item.acceptedOfferEnd=item.offeredEnd;item.acceptedOfferAt=new Date().toISOString();item.offeredStart=null;item.offeredEnd=null;item.offerMessage='';item.status='Pending';}
+        const changedAt=new Date().toISOString();
+        if(accept){item.moveIn=item.offeredStart;item.moveOut=item.offeredEnd;item.acceptedOfferStart=item.offeredStart;item.acceptedOfferEnd=item.offeredEnd;item.acceptedOfferAt=changedAt;item.offeredStart=null;item.offeredEnd=null;item.offerMessage='';item.status='Pending';}
         else item.status='Declined';
+        item.statusChangedAt=changedAt;
         const c=demoConversations.find(c=>c.id===item.conversationId);
         c?.messages.push({id:crypto.randomUUID(),sender:'student',body:accept?'I accept the offered dates. Please review my updated request.':'I decline the offered dates.',created_at:new Date().toISOString()});
         if(c){c.updatedAt=new Date().toISOString();saveDemoConversations();}
@@ -603,8 +643,15 @@ function hbRenderOwnerReservations() {
     if (pendingCount) pendingCount.textContent = String(pending.length);
     const historyCount = document.getElementById('hbReservationsHistoryTotal');
     if (historyCount) historyCount.textContent = String(filtered.length);
-    const badge = document.getElementById('badgeReservationCount');
-    if (badge) badge.textContent = String(pending.length);
+    if (typeof hbSetOwnerSidebarCount === 'function') {
+        hbSetOwnerSidebarCount('badgeReservationCount', pending.length);
+    } else {
+        const badge = document.getElementById('badgeReservationCount');
+        if (badge) {
+            badge.textContent = String(pending.length);
+            badge.style.display = pending.length > 0 ? '' : 'none';
+        }
+    }
     const select = document.getElementById('hbReservationHistoryFilter');
     if (select) select.value = hbReservationHistoryFilter;
     pendingTarget.innerHTML = pending.length ? pending.map(hbReservationRow).join('')
@@ -695,7 +742,7 @@ async function reviewAdvanceReservation(id,status,payload={}) {
       if(status==='Alternative Offered'){
         item.offeredStart=payload.offerStart;item.offeredEnd=payload.offerEnd;item.offerMessage=payload.note;
       }
-      if(status!=='Finalize Rent') item.status=status;
+      if(status!=='Finalize Rent') {item.status=status;item.statusChangedAt=new Date().toISOString();}
       const c=demoConversations.find(c=>c.id===item.conversationId);
       if(c){c.messages.push({id:crypto.randomUUID(),sender:'owner',body:status==='Approved'?'Reservation approved. Rent terms recorded for your scheduled move-in.':status==='Alternative Offered'?`Alternative dates offered: ${payload.offerStart} to ${payload.offerEnd}. ${payload.note||''}`:`Reservation ${status.toLowerCase()}.`,created_at:new Date().toISOString()});c.updatedAt=new Date().toISOString();saveDemoConversations();}
       hbSaveDemoAdvance();
@@ -940,38 +987,66 @@ function renderHomeboundForecast() {
     const rows=document.getElementById('forecastMonthlyRows');
     if(!rows)return;
     const period=homeboundAnalyticsMonths();
-    if(!period.valid){rows.innerHTML='';hbForecastChart?.destroy();hbForecastChart=null;return;}
-    const now=new Date();
-    const thisMonth=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
-    let selected=period.months;
-    if(period.mode==='all'){
-        // Keep the existing historical plus six-month forward outlook for All data.
-        selected=Array.from({length:12},(_,i)=>{
-            const d=new Date(now.getFullYear(),now.getMonth()-5+i,1);
-            return {key:`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`,label:d.toLocaleString('en-PH',{month:'short',year:'numeric'})};
-        });
+    hbForecastChart?.destroy();hbForecastChart=null;
+    if(!period.valid){
+        rows.innerHTML='<tr><td colspan="3">Select a valid month range.</td></tr>';
+        hbAnalyticsSet('hbAnalyticsRecordedDues','—');
+        hbAnalyticsSet('hbAnalyticsProjectedRent','—');
+        hbAnalyticsEmpty('hbAnalyticsForecastEmpty',true);
+        return;
     }
-    const months=selected.map(m=>{
-        const [y,mo]=m.key.split('-').map(Number);
-        const lastDay=new Date(y,mo,0).getDate();
-        return {...m,first:`${m.key}-01`,last:`${m.key}-${String(lastDay).padStart(2,'0')}`,future:m.key>thisMonth};
-    });
+    const today=currentPhilippineDate();
+    const currentMonth=today.slice(0,7);
+    const [year,month]=currentMonth.split('-').map(Number);
+    const nextDate=new Date(year,month,1);
+    const nextKey=`${nextDate.getFullYear()}-${String(nextDate.getMonth()+1).padStart(2,'0')}`;
+    const nextLabel=nextDate.toLocaleString('en-PH',{month:'short',year:'numeric'});
+    const nextLast=`${nextKey}-${String(new Date(nextDate.getFullYear(),nextDate.getMonth()+1,0).getDate()).padStart(2,'0')}`;
+    const nextFirst=`${nextKey}-01`;
     const payments=getPaymentViewRecords();
-    const historical=months.map(m=>m.future?null:payments.filter(p=>String(p.dueDate).startsWith(m.key))
-        .reduce((n,p)=>n+Number(p.amount||0),0));
-    const projected=months.map(m=>!m.future?null:tenantRecords.filter(t=>
-        t.status==='Active'&&t.start_date<=m.last&&(!t.planned_end_date||t.planned_end_date>=m.first))
-        .reduce((sum,t)=>sum+Number(t.monthly_rent||0),0));
-    rows.innerHTML=months.map((m,i)=>`<tr class="border-b border-slate-100"><td class="p-2 whitespace-nowrap">${escHtml(m.label)}</td><td class="p-2">${historical[i]===null?'—':escHtml(formatPeso(historical[i]))}</td><td class="p-2">${projected[i]===null?'—':escHtml(formatPeso(projected[i]))}</td><td class="p-2 text-slate-500">${m.future?'Estimate from active agreements':'Recorded dues, not received income'}</td></tr>`).join('');
+    // Recorded dues: actual installment records for the selected month(s),
+    // regardless of whether the landlord has marked them paid.
+    const monthly=period.months.map(m=>{
+        const relevant=payments.filter(p=>String(p.dueDate||'').slice(0,7)===m.key);
+        const amount=relevant.reduce((n,p)=>n+Math.max(0,Number(p.amount)||0),0);
+        return {key:m.key,label:m.label,amount,basis:'Recorded due'};
+    });
+    const recorded=monthly.reduce((sum,r)=>sum+r.amount,0);
+    // Future estimate only for tenancies still expected to be active next month.
+    const eligible=tenantRecords.filter(t=>t.status==='Active' && t.start_date && t.start_date<=nextLast &&
+        (!t.planned_end_date||t.planned_end_date>=nextFirst));
+    const projected=eligible.reduce((n,t)=>n+Math.max(0,Number(t.monthly_rent)||0),0);
+    const nextRecorded=payments.filter(p=>String(p.dueDate||'').slice(0,7)===nextKey);
+    const nextRecordedTotal=nextRecorded.reduce((n,p)=>n+Math.max(0,Number(p.amount)||0),0);
+    const nextScheduled=nextRecorded.length>0;
+    const nextAmount=nextScheduled?nextRecordedTotal:projected;
+    const nextBasis=nextScheduled?'Scheduled due':'Estimate';
+    hbAnalyticsSet('hbAnalyticsRecordedDues',formatPeso(recorded));
+    hbAnalyticsSet('hbAnalyticsProjectedRent',nextScheduled||eligible.length?formatPeso(nextAmount):'No active agreements');
+    hbAnalyticsSet('hbAnalyticsEstimateLabel',`${nextScheduled?'Next month scheduled':'Next month estimate'} · ${nextLabel}`);
+    const note=document.getElementById('forecastNote');
+    if(note)note.textContent=nextScheduled
+        ? `${nextLabel}: ${nextRecorded.length} recorded upcoming installment${nextRecorded.length===1?'':'s'}. Scheduled rent is not guaranteed income.`
+        : `${nextLabel}: estimate from ${eligible.length} active agreement${eligible.length===1?'':'s'} expected to continue, excluding known move-outs. Not guaranteed income.`;
+    const hasNextInPeriod=monthly.some(m=>m.key===nextKey);
+    const displayRows=hasNextInPeriod?monthly.map(r=>r.key===nextKey?{...r,amount:nextAmount,basis:nextBasis}:r)
+        : [...monthly,{key:nextKey,label:nextLabel,amount:nextAmount,basis:nextBasis}];
+    rows.innerHTML=displayRows.length?displayRows.map(r=>`<tr><td>${escHtml(r.label)}</td><td>${escHtml(formatPeso(r.amount))}</td><td>${escHtml(r.basis)}</td></tr>`).join(''):
+        '<tr><td colspan="3">No reporting months selected.</td></tr>';
+    hbAnalyticsEmpty('hbAnalyticsForecastEmpty',recorded===0 && nextAmount===0);
     if(!window.Chart)return;
-    hbForecastChart?.destroy();
     const canvas=document.getElementById('chartRentMonthly');if(!canvas)return;
     hbForecastChart=new Chart(canvas,{
-        type:'bar',data:{labels:months.map(m=>m.label),datasets:[
-            {label:'Recorded rent dues (₱)',data:historical,backgroundColor:'#059669'},
-            {label:'Projected contractual rent (₱)',data:projected,backgroundColor:'#60a5fa'}]},
-        options:{responsive:true,maintainAspectRatio:false,animation:false,plugins:{
-            tooltip:{callbacks:{label:ctx=>`${ctx.dataset.label}: ${formatPeso(ctx.parsed.y)}`}}},
-            scales:{y:{beginAtZero:true,ticks:{callback:val=>`₱${Number(val).toLocaleString()}`}}}}
+        type:'bar',
+        data:{labels:displayRows.map(r=>r.label),datasets:[{
+            label:'Monthly rent due / forecast',data:displayRows.map(r=>r.amount),
+            backgroundColor:displayRows.map(r=>r.basis==='Recorded due'?'#64748b':'#16a34a'),
+            borderRadius:5,maxBarThickness:45
+        }]},
+        options:{responsive:true,maintainAspectRatio:false,animation:false,
+            plugins:{legend:{display:false},tooltip:{callbacks:{label:ctx=>
+                `${displayRows[ctx.dataIndex]?.basis||'Amount'}: ${formatPeso(ctx.parsed.y)}`}}},
+            scales:{y:{beginAtZero:true,ticks:{callback:hbAnalyticsMoneyAxis}},
+                x:{ticks:{autoSkip:true,maxTicksLimit:7,maxRotation:0,font:{size:10}}}}}
     });
 }

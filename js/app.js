@@ -125,7 +125,6 @@ const samplePreExistingOccupancy = Object.fromEntries(sampleDormsData.flatMap(d 
     })));
 let tenantRecords = []; // Owner-confirmed rentals, never created by a student hold alone.
 let rentRecords = []; // Generated monthly due dates, paid/unpaid records.
-const expandedTenantPaymentHistory = new Set(); // Keep history open across payment refreshes.
 let pendingRentalHoldId = null;
 let ownerRentLoadInProgress = false;
 let liveChatRefreshTimer = null;
@@ -237,6 +236,7 @@ document.addEventListener('error', event => {
 }, true);
 
 window.onload = async function() {
+    if (await hbOpenScannedRental()) return;
     // Map assets are hosted by third parties: initialize asynchronously so a blocked CDN
     // cannot prevent listings, holds, or messages from loading.
     void retryHomeboundMap();
@@ -258,6 +258,9 @@ window.onload = async function() {
     initializeHomeboundExtras();
     studentInboxTimer = setInterval(pollStudentInbox, 12000);
     window.addEventListener('focus', pollStudentInbox);
+    window.addEventListener('focus', () => {
+        if (currentPortal === 'owner') void loadOwnerInbox();
+    });
     if (!HomeboundStore.configured) {
         status.textContent = 'Local preview';
         return;
@@ -274,10 +277,10 @@ window.onload = async function() {
         HomeboundStore.subscribe(kind => {
             if (kind === 'listings') loadListings();
             else if (kind === 'messages') { if (currentPortal === 'owner') loadOwnerInbox(); refreshStudentChat(); }
-            else if (kind === 'holds') { if (currentPortal === 'owner') loadOwnerHolds(); refreshActiveHold(); }
+            else if (kind === 'holds') { if (currentPortal === 'owner') {loadOwnerHolds();void loadOwnerInbox();} refreshActiveHold(); }
             else if (kind === 'tenancies' || kind === 'payments') { if (activeOwner) loadOwnerRentData(); }
             else if (kind === 'announcements' && activeOwner) loadTenantAnnouncements();
-            else if (kind === 'advance_reservations' && activeOwner) loadAdvanceReservations();
+            else if (kind === 'advance_reservations' && activeOwner) {loadAdvanceReservations();if(currentPortal==='owner')void loadOwnerInbox();}
         });
     } catch (err) {
         showToast(`Supabase authorization error: ${err.message}`, 'error');
@@ -524,6 +527,7 @@ function clearListingPin() {
 }
 
 function switchPortal(targetPortal) {
+    if (targetPortal !== 'owner' && hbTenantRentOpenId !== null) closeTenantRentDetails();
     if (targetPortal === 'owner') {
         if ((HomeboundStore.configured && !activeOwner) || (!HomeboundStore.configured && !demoOwnerAuthenticated)) {
             attemptOwnerLogin(); return;
@@ -1186,147 +1190,612 @@ function getPaymentViewRecords() {
         };
     }).filter(Boolean).sort((a,b) => b.dueDate.localeCompare(a.dueDate));
 }
-function toggleTenantPaymentHistory(tenancyId) {
-    if (expandedTenantPaymentHistory.has(tenancyId)) expandedTenantPaymentHistory.delete(tenancyId);
-    else expandedTenantPaymentHistory.add(tenancyId);
-    renderRentTracker();
+// The landlord's Tenants & Rent details open in their own popup (as in My Properties).
+// Keep the tenant card grid stationary, retain all original rent/payment handlers,
+// and preserve the selected tenant through live payment updates.
+let hbTenantRentOpenId = null;
+let hbTenantRentPreviousFocus = null;
+let hbTenantRentPreviousOverflow = '';
+// Editing is kept within the existing tenant details modal; never replace a tenant
+// or its QR token to edit contact details or rent terms.
+let hbTenantEditingId = null;
+
+let hbTenantArchiveView = false;
+const HB_DEMO_TENANT_ARCHIVE_KEY = 'homebound-demo-archived-tenant-ids-v1';
+let hbDemoTenantArchiveIds = new Set();
+try {
+    const savedIds = JSON.parse(localStorage.getItem(HB_DEMO_TENANT_ARCHIVE_KEY) || '[]');
+    if (Array.isArray(savedIds)) hbDemoTenantArchiveIds = new Set(savedIds.filter(id => typeof id === 'string'));
+} catch (error) {
+    console.warn('Could not restore local tenant archive preferences:', error);
 }
+// Ending a tenancy ALWAYS moves it to Archive, including previously ended records.
+// Manually archiving an active tenancy hides it from current cards but DOES NOT
+// end it or suspend rent generation, and never changes its QR access token.
+function hbTenantIsArchived(tenant) {
+    return tenant.status === 'Ended' || Boolean(tenant.archived_at) ||
+        (!HomeboundStore.configured && hbDemoTenantArchiveIds.has(String(tenant.id)));
+}
+function toggleTenantArchiveView() {
+    hbTenantArchiveView = !hbTenantArchiveView;
+    // Start each view with a clear search; archived records never use a payment filter.
+    const search = document.getElementById('hbTenantSearch');
+    if (search) search.value = '';
+    const payment = document.getElementById('paymentStatusFilter');
+    if (payment) payment.value = 'all';
+    renderAdminTables();
+}
+async function setTenantArchived(tenancyId, archive) {
+    const tenant = tenantRecords.find(t => String(t.id) === String(tenancyId));
+    if (!tenant) return;
+    if (tenant.status === 'Ended' && !archive) {
+        showToast('Ended tenancies remain in Archive to preserve the rental history.', 'error');
+        return;
+    }
+    if (archive) {
+        const accepted = await homeboundConfirm({
+            title: 'Archive this tenant?',
+            message: `Move ${tenant.tenant_name || 'this tenant'} to Archive? Their tenancy and payment records will not be deleted. If active, rent tracking and occupancy will continue until you end the tenancy.`,
+            confirmLabel: 'Archive tenant', tone: 'warning'
+        });
+        if (!accepted) return;
+    }
+    try {
+        if (HomeboundStore.configured) {
+            const { data, error } = await HomeboundStore.getClient().rpc('homebound_set_tenancy_archived', {
+                p_tenancy_id: tenant.id, p_archived: Boolean(archive)
+            });
+            if (error) throw error;
+            if (!data) throw new Error('The tenancy could not be updated.');
+            // Keep the new state visible even while another live refresh is underway.
+            tenant.archived_at = archive ? (tenant.archived_at || new Date().toISOString()) : null;
+            await loadOwnerRentData();
+        } else {
+            if (archive) hbDemoTenantArchiveIds.add(String(tenant.id));
+            else hbDemoTenantArchiveIds.delete(String(tenant.id));
+            localStorage.setItem(HB_DEMO_TENANT_ARCHIVE_KEY, JSON.stringify([...hbDemoTenantArchiveIds]));
+            tenant.archived_at = archive ? new Date().toISOString() : null;
+        }
+        if (hbTenantRentOpenId === String(tenancyId)) closeTenantRentDetails();
+        renderAdminTables();
+        showToast(archive ? 'Tenant moved to Archive.' : 'Tenant restored to current records.', 'success');
+    } catch (error) {
+        showToast(`Unable to ${archive ? 'archive' : 'restore'} tenant: ${error.message}`, 'error');
+    }
+}
+
+function openTenantEdit(tenancyId) {
+    const tenant = tenantRecords.find(t => String(t.id) === String(tenancyId));
+    if (!tenant || tenant.status !== 'Active' || hbTenantRentOpenId !== String(tenancyId)) return;
+    hbTenantEditingId = String(tenancyId);
+    const info = document.querySelector('#hbTenantRentDetails details[data-hb-tenant-section="info"]');
+    if (info) info.open = true;
+    renderRentTracker();
+    document.getElementById('hbTenantEditName')?.focus({preventScroll: true});
+}
+function cancelTenantEdit() {
+    hbTenantEditingId = null;
+    renderRentTracker();
+    document.querySelector('#hbTenantRentDetails details[data-hb-tenant-section="info"]')?.setAttribute('open', '');
+}
+function hbTenantEditValue(form, field) {
+    return String(form.elements.namedItem(field)?.value ?? '').trim();
+}
+async function submitTenantEdit(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    if (!form.reportValidity()) return;
+    const tenant = tenantRecords.find(t => String(t.id) === hbTenantEditingId);
+    if (!tenant || tenant.status !== 'Active' || String(tenant.id) !== hbTenantRentOpenId) {
+        showToast('An active tenancy must be selected before editing.', 'error');return;
+    }
+    const payload = {
+        name: hbTenantEditValue(form, 'tenantName'),
+        phone: hbTenantEditValue(form, 'tenantPhone'),
+        email: hbTenantEditValue(form, 'tenantEmail'),
+        monthlyRent: Number(hbTenantEditValue(form, 'monthlyRent')),
+        dueDay: Number(hbTenantEditValue(form, 'dueDay')),
+        plannedEnd: hbTenantEditValue(form, 'plannedEnd') || null
+    };
+    const validDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+        !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
+    if (payload.name.length < 2 || payload.name.length > 150 ||
+        payload.phone.length < 7 || payload.phone.length > 35 ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payload.email) || payload.email.length > 250 ||
+        !Number.isFinite(payload.monthlyRent) || payload.monthlyRent <= 0 || payload.monthlyRent > 10000000 ||
+        !Number.isInteger(payload.dueDay) || payload.dueDay < 1 || payload.dueDay > 31 ||
+        (payload.plannedEnd && (!validDate(payload.plannedEnd) ||
+           payload.plannedEnd < currentPhilippineDate() || payload.plannedEnd < tenant.start_date))) {
+        showToast('Check the required contact, rent, due-day, and expected move-out fields.', 'error');return;
+    }
+    const termsChanged = Number(tenant.monthly_rent) !== payload.monthlyRent ||
+        Number(tenant.due_day) !== payload.dueDay;
+    if (termsChanged && !await homeboundConfirm({
+        title:'Update tenancy rent terms?',
+        message:'The new monthly rent and due day will apply to unpaid installments from next month onward. Paid and past payment records will remain unchanged.',
+        confirmLabel:'Save rent terms',tone:'warning'
+    })) return;
+
+    const save = form.querySelector('[type="submit"]');
+    save.disabled = true;
+    try {
+        if (HomeboundStore.configured) {
+            const {data,error} = await HomeboundStore.getClient().rpc('homebound_edit_tenancy', {
+                p_tenancy_id: tenant.id, p_tenant_name:payload.name,
+                p_tenant_phone:payload.phone, p_tenant_email:payload.email,
+                p_monthly_rent:payload.monthlyRent, p_due_day:payload.dueDay,
+                p_planned_end_date:payload.plannedEnd
+            });
+            if (error) throw error;
+            if (!data) throw new Error('Tenancy record could not be updated.');
+        } else {
+            const previousExpected = tenant.planned_end_date || null;
+            if (previousExpected !== payload.plannedEnd) {
+                const future = typeof hbDemoAdvance !== 'undefined' ? hbDemoAdvance : [];
+                if (future.some(r => String(r.listingId || r.listing_id) === String(tenant.listing_id) &&
+                    (r.roomName || r.room_name) === tenant.room_name &&
+                    (r.bedSlot || r.bed_slot) === tenant.bed_slot && r.status === 'Approved' &&
+                    (!payload.plannedEnd || payload.plannedEnd >= (r.moveIn || r.move_in_date)))) {
+                    throw new Error('The expected move-out conflicts with an approved reservation.');
+                }
+                const room = dormsData.find(d => String(d.id) === String(tenant.listing_id))
+                    ?.rooms.find(r => r.name === tenant.room_name);
+                const bed = room?.beds?.find(b => b.id === tenant.bed_slot);
+                if (bed) {
+                    if (payload.plannedEnd) bed.availableFrom = payload.plannedEnd;
+                    else delete bed.availableFrom;
+                }
+            }
+            const firstNextMonth = `${currentPhilippineDate().slice(0,7)}-01`;
+            const [yy,mm] = firstNextMonth.split('-').map(Number);
+            const nextMonthStart = new Date(Date.UTC(yy,mm,1)).toISOString().slice(0,10);
+            // Keep every existing paid / historical installment as a financial record.
+            for (const payment of rentRecords) {
+                if (String(payment.tenancy_id) !== String(tenant.id) || payment.paid_at ||
+                    payment.due_date < nextMonthStart) continue;
+                const [y,m] = payment.due_date.slice(0,7).split('-').map(Number);
+                payment.due_date = makeDueDate(y,m-1,payload.dueDay);
+                payment.amount_due = payload.monthlyRent;
+            }
+            Object.assign(tenant,{tenant_name:payload.name,tenant_phone:payload.phone,
+                tenant_email:payload.email,monthly_rent:payload.monthlyRent,
+                due_day:payload.dueDay,planned_end_date:payload.plannedEnd});
+            syncDemoRentPayments();
+            refreshListingViews();
+        }
+        hbTenantEditingId = null;
+        if (HomeboundStore.configured) await loadOwnerRentData();
+        else renderAdminTables();
+        const info = document.querySelector('#hbTenantRentDetails details[data-hb-tenant-section="info"]');
+        if (info) info.open = true;
+        refreshDashboardStats();renderAnalytics();
+        showToast('Tenancy information updated.', 'success');
+    } catch(err) {
+        showToast(`Unable to update tenancy: ${err.message}`, 'error');
+    } finally {
+        if (save.isConnected) save.disabled = false;
+    }
+}
+
+
+function openTenantRentDetails(tenancyId, paymentId = null) {
+    const tenant = tenantRecords.find(t => String(t.id) === String(tenancyId));
+    const overlay = document.getElementById('hbTenantRentModal');
+    if (!tenant || !overlay) return;
+    if (hbTenantRentOpenId === null) {
+        hbTenantRentPreviousFocus = document.activeElement;
+        hbTenantRentPreviousOverflow = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+    }
+    if (hbTenantRentOpenId !== String(tenant.id)) {
+        hbTenantEditingId = null;
+        // Reset collapsibles only when switching tenants, not on live payment refresh.
+        document.getElementById('hbTenantRentDetails')?.replaceChildren();
+    }
+    hbTenantRentOpenId = String(tenant.id);
+    overlay.hidden = false;
+    renderRentTracker();
+    const body = document.getElementById('hbTenantRentDetails');
+    if (paymentId) {
+        const history = body.querySelector('details[data-hb-tenant-section="payments"]');
+        if (history) history.open = true;
+        const paymentRow = [...body.querySelectorAll('[data-hb-payment-id]')]
+            .find(el => el.dataset.hbPaymentId === String(paymentId));
+        if (paymentRow) {
+            paymentRow.scrollIntoView({block:'nearest'});
+            paymentRow.classList.add('bg-emerald-50','ring-1','ring-emerald-400');
+        }
+    }
+    overlay.querySelector('.hb-tenant-modal-close')?.focus({preventScroll:true});
+}
+function closeTenantRentDetails() {
+    const modal = document.getElementById('hbTenantRentModal');
+    if (modal) modal.hidden = true;
+    if (hbTenantRentOpenId === null) return;
+    hbTenantRentOpenId = null;
+    hbTenantEditingId = null;
+    document.getElementById('hbTenantRentDetails')?.replaceChildren();
+    document.body.style.overflow = hbTenantRentPreviousOverflow;
+    if (hbTenantRentPreviousFocus?.isConnected) {
+        hbTenantRentPreviousFocus.focus({preventScroll:true});
+    }
+    hbTenantRentPreviousFocus = null;
+}
+// Retain the previous function name for any older callbacks that invoke it.
+function toggleTenantPaymentHistory(tenancyId) { openTenantRentDetails(tenancyId); }
+
+document.addEventListener('keydown', event => {
+    if (hbTenantRentOpenId === null || hbConfirmActive) return;
+    // A payment confirmation has its own Escape/Tab focus handling.
+    if (event.key === 'Escape') {
+        event.preventDefault();
+        closeTenantRentDetails();
+        return;
+    }
+    if (event.key === 'Tab') {
+        const modal = document.getElementById('hbTenantRentModal');
+        const focusable = [...modal.querySelectorAll('button:not([disabled]),a[href],input:not([disabled]),select:not([disabled])')]
+            .filter(element => element.getClientRects().length > 0);
+        if (!focusable.length) return;
+        const first = focusable[0], last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault(); last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault(); first.focus();
+        }
+    }
+});
+
+
+/* HOMEBOUND per-tenancy QR access (opaque capability token, not personal data).
+   Each LIVE token is generated once by PostgreSQL when a tenancy row is created.
+   Local demo tokens are generated once per tenancy ID in browser storage. */
+const HB_DEMO_RENTAL_TOKENS_KEY = 'homebound-demo-rental-tokens-v1';
+const HB_DEMO_RENTAL_VIEW_PREFIX = 'homebound-demo-rental-view:';
+const HB_RENTAL_TOKEN_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function hbTenantQrToken(tenant) {
+    if (HomeboundStore.configured) {
+        const token = String(tenant.rental_qr_token || '');
+        return HB_RENTAL_TOKEN_PATTERN.test(token) ? token : null;
+    }
+    if (HB_RENTAL_TOKEN_PATTERN.test(String(tenant.rental_qr_token || ''))) return tenant.rental_qr_token;
+    const id = String(tenant.id);
+    try {
+        const all = JSON.parse(localStorage.getItem(HB_DEMO_RENTAL_TOKENS_KEY) || '{}');
+        if (!HB_RENTAL_TOKEN_PATTERN.test(String(all[id] || ''))) {
+            all[id] = crypto.randomUUID();
+            localStorage.setItem(HB_DEMO_RENTAL_TOKENS_KEY, JSON.stringify(all));
+        }
+        tenant.rental_qr_token = all[id];
+    } catch (error) {
+        console.warn('Demo QR token persistence:', error);
+        // Do not create a QR token that changes every redraw if storage is unavailable.
+        return null;
+    }
+    return tenant.rental_qr_token;
+}
+function hbTenantQrLink(token) {
+    // Optional deployment override: window.HOMEBOUND_PUBLIC_URL = 'https://your-site.example/index.html';
+    // Do not point this at localhost if tenants will scan the code on phones.
+    const root = String(window.HOMEBOUND_PUBLIC_URL || window.location.href);
+    const link = new URL(root,window.location.href);
+    link.search = '';
+    link.hash = '';
+    link.hash = 'tenant-rental=' + encodeURIComponent(token);
+    return link.href;
+}
+function hbTenantQrDemoSnapshot(tenant, token) {
+    if (HomeboundStore.configured) return;
+    const payments = rentRecords.filter(p => String(p.tenancy_id) === String(tenant.id))
+        .sort((a,b) => String(b.due_date).localeCompare(String(a.due_date)))
+        .map(p => ({due_date:p.due_date, amount_due:Number(p.amount_due),
+            paid_at:p.paid_at, status:assignedRentStatus(p)}));
+    const payload = {tenant_name:tenant.tenant_name,property:lookupPropertyName(tenant.listing_id),
+        room:tenant.room_name,bed:tenant.bed_slot,phone:tenant.tenant_phone,
+        status:tenant.status, monthly_rent:Number(tenant.monthly_rent),due_day:tenant.due_day,
+        move_in_date:tenant.start_date,planned_move_out_date:tenant.planned_end_date,
+        actual_move_out_date:tenant.end_date,payments};
+    try {localStorage.setItem(HB_DEMO_RENTAL_VIEW_PREFIX + token, JSON.stringify(payload));}
+    catch (error) {console.warn('Demo QR snapshot unavailable:',error);}
+}
+function hbRenderTenantQrs(visibleTenants) {
+    const cards = document.getElementById('adminPaymentsTable');
+    if (!cards) return;
+    const map = new Map(visibleTenants.map(t => [String(t.id),t]));
+    for (const frame of cards.querySelectorAll('[data-hb-rental-qr-id]')) {
+        const tenant = map.get(frame.dataset.hbRentalQrId);
+        if (!tenant) continue;
+        const token = hbTenantQrToken(tenant);
+        if (!token) {
+            frame.innerHTML = '<span class="hb-tenant-qr-error">QR not ready. Apply the tenant QR SQL migration and reload.</span>';
+            continue;
+        }
+        hbTenantQrDemoSnapshot(tenant,token);
+        try {
+            if (!window.HomeboundQR) throw new Error('The local QR encoder was not loaded');
+            const url = hbTenantQrLink(token);
+            window.HomeboundQR.render(frame,url);
+            frame.title = 'Scan for this tenant’s read-only rental information';
+        } catch (error) {
+            console.warn('Unable to render tenancy QR',error);
+            frame.innerHTML = '<span class="hb-tenant-qr-error">Unable to draw QR code. Check js/homebound-qr.js.</span>';
+        }
+    }
+}
+function hbRentalFormatDate(date) {
+    if (!/^\d{4}-\d{2}-\d{2}/.test(String(date||''))) return 'Not recorded';
+    const part=String(date).slice(0,10).split('-');
+    return `${part[1]}/${part[2]}/${part[0]}`;
+}
+async function hbOpenScannedRental() {
+    const hash = new URLSearchParams(location.hash.startsWith('#') ? location.hash.slice(1) : location.hash);
+    const token = hash.get('tenant-rental');
+    if (!token) return false;
+    const view=document.getElementById('hbRentalQrViewer');
+    const content=document.getElementById('hbRentalQrContent');
+    if (!view || !content) return true;
+    view.hidden=false;
+    const makeError = text => {content.replaceChildren(); const p=document.createElement('p');p.textContent=text;p.className='text-sm text-rose-700';content.appendChild(p);};
+    if (!HB_RENTAL_TOKEN_PATTERN.test(token)) {
+        makeError('This rental QR link is invalid. Ask your landlord for the correct code.');
+        return true;
+    }
+    let info;
+    try {
+        if (HomeboundStore.configured) {
+            const {data,error}=await HomeboundStore.getClient().rpc('homebound_tenant_rental_info',{p_token:token});
+            if (error) throw error;
+            info = data;
+        } else {
+            const stored = localStorage.getItem(HB_DEMO_RENTAL_VIEW_PREFIX + token);
+            info=stored?JSON.parse(stored):null;
+        }
+    } catch (error) {
+        makeError('Rental information could not be loaded. Check your connection and the tenant QR SQL migration.');
+        console.warn('Tenant QR lookup failed:',error.message);
+        return true;
+    }
+    if (!info || typeof info !== 'object' || Array.isArray(info)) {
+        makeError(HomeboundStore.configured
+            ? 'No tenancy was found for this QR code. Ask your landlord for a new private link.'
+            : 'Local demo rental data can only be viewed in the same browser where the tenant card was created. For phone scanning, deploy HOMEBOUND with Supabase.');
+        return true;
+    }
+    const field=(label,value)=>`<div class="hb-qr-pair"><small>${escHtml(label)}</small><strong>${escHtml(value??'Not recorded')}</strong></div>`;
+    const rent = Number(info.monthly_rent || 0);
+    const payments = Array.isArray(info.payments)?info.payments:[];
+    // Strings returned by Supabase are escaped before being inserted into markup.
+    content.innerHTML = `<h2>${escHtml(info.tenant_name || 'Tenant')}</h2>
+      <p class="text-sm text-slate-600">${escHtml(info.property || 'Rental property')} · ${escHtml(info.room || 'Room')}</p>
+      <div class="hb-qr-summary">
+        ${field('Property',info.property)}${field('Room',info.room)}${field('Bed',info.bed || 'Not recorded')}
+        ${field('Contact number',info.phone)}${field('Monthly rent',formatPeso(rent))}
+        ${field('Rent due day',info.due_day ? `Day ${info.due_day} of each month` : 'Not recorded')}
+        ${field('Move-in',hbRentalFormatDate(info.move_in_date))}
+        ${field('Expected move-out',hbRentalFormatDate(info.planned_move_out_date))}
+        ${field('Actual move-out',info.actual_move_out_date?hbRentalFormatDate(info.actual_move_out_date):'Not yet recorded')}
+        ${field('Tenancy status',info.status || 'Not recorded')}
+      </div>
+      <h3>Monthly rent records</h3>
+      ${payments.length ? `<div class="overflow-x-auto"><table><thead><tr><th>Due</th><th>Amount</th><th>Status</th></tr></thead><tbody>
+       ${payments.map(p=>`<tr><td>${escHtml(hbRentalFormatDate(p.due_date))}</td><td>${escHtml(formatPeso(p.amount_due))}</td><td>${escHtml(p.status || 'Pending')}</td></tr>`).join('')}
+       </tbody></table></div>` : '<p class="text-sm text-slate-500">No monthly rent records yet.</p>'}
+      <p class="text-xs text-slate-500 mt-5">Read-only information. Payment collection is handled outside HOMEBOUND. Keep this private QR link secure; anyone with the code can view this record.</p>`;
+    return true;
+}
+
 function renderRentTracker() {
     const body = document.getElementById('adminPaymentsTable');
     if (!body) return;
 
-    // The record index is preserved for the existing reminder and payment functions.
+    // Use the exact same payment list and indices as togglePaymentStatus() and
+    // previewRentReminder(), retaining the original payment-management behavior.
     const all = getPaymentViewRecords();
-    const indexed = all.map((payment, index) => ({ payment, index }));
+    const indexed = all.map((payment, index) => ({payment,index}));
     const byTenant = new Map();
     for (const item of indexed) {
         if (!byTenant.has(item.payment.tenantId)) byTenant.set(item.payment.tenantId, []);
         byTenant.get(item.payment.tenantId).push(item);
     }
-    const filter = document.getElementById('paymentStatusFilter')?.value || 'all';
-    const tenancyFilter = document.getElementById('tenancyStatusFilter')?.value || 'all';
+    // Only active tenants use the payment filter; Archive is searchable without filters.
+    const paymentFilter = hbTenantArchiveView ? 'all' : (document.getElementById('paymentStatusFilter')?.value || 'all');
+    const searchText = (document.getElementById('hbTenantSearch')?.value || '').trim().toLocaleLowerCase();
+    const filters = document.getElementById('hbTenantSearchFilters');
+    if (filters) filters.classList.toggle('is-archive', hbTenantArchiveView);
+    const search = document.getElementById('hbTenantSearch');
+    if (search) {
+        search.placeholder = hbTenantArchiveView ? 'Search archived tenants, properties, rooms...' : 'Search tenants, properties, rooms...';
+        search.setAttribute('aria-label', hbTenantArchiveView ? 'Search archived tenancies' : 'Search current tenants');
+    }
+    const archivedCount = tenantRecords.filter(hbTenantIsArchived).length;
+    const archiveToggle = document.getElementById('hbTenantArchiveToggle');
+    if (archiveToggle) {
+        archiveToggle.setAttribute('aria-pressed', String(hbTenantArchiveView));
+        archiveToggle.setAttribute('aria-label', hbTenantArchiveView ? 'Back to current tenants' : `View Archive, ${archivedCount} tenants`);
+        archiveToggle.title = hbTenantArchiveView ? 'Back to current tenants' : 'View archived tenants';
+        archiveToggle.querySelector('i').className = hbTenantArchiveView ? 'fa-solid fa-arrow-left' : 'fa-solid fa-folder-closed';
+        archiveToggle.querySelector('span').textContent = hbTenantArchiveView ? 'Back to Tenants' : `Archive (${archivedCount})`;
+    }
+    const titleNode = document.getElementById('hbTenantListHeading');
+    if (titleNode) titleNode.textContent = hbTenantArchiveView ? 'Archived Tenancies' : 'Tenants & Monthly Rent';
+    const subtitleNode = document.getElementById('hbTenantListDescription');
+    if (subtitleNode) subtitleNode.textContent = hbTenantArchiveView
+        ? 'Previously ended and manually archived tenancies. All historical payments remain available.'
+        : 'Open a tenant card to view full tenancy information, rent dues, and payment history.';
     const tenants = tenantRecords
-        // Do not discard ended tenancies: they are permanent historical records.
-        .filter(tenant => tenancyFilter === 'all' || String(tenant.status).toLowerCase() === tenancyFilter)
-        .filter(tenant => filter === 'all' || (byTenant.get(tenant.id) || [])
-            .some(({ payment }) => payment.status.toLowerCase() === filter))
-        .sort((a, b) => Number(b.status === 'Active') - Number(a.status === 'Active') ||
+        .filter(tenant => hbTenantIsArchived(tenant) === hbTenantArchiveView)
+        .filter(tenant => {
+            if (!searchText) return true;
+            const searchable = [
+                tenant.tenant_name, tenant.tenant_phone, tenant.tenant_email,
+                lookupPropertyName(tenant.listing_id), tenant.room_name, tenant.bed_slot
+            ].map(value => String(value || '').toLocaleLowerCase()).join(' ');
+            return searchable.includes(searchText);
+        })
+        .filter(tenant => paymentFilter === 'all' || (byTenant.get(tenant.id) || [])
+            .some(({payment}) => payment.status.toLowerCase() === paymentFilter))
+        .sort((a,b) => Number(b.status === 'Active') - Number(a.status === 'Active') ||
             String(b.end_date || b.start_date || '').localeCompare(String(a.end_date || a.start_date || '')) ||
             String(a.tenant_name).localeCompare(String(b.tenant_name)));
 
     function pickDue(items) {
-        const matching = filter === 'all' ? items : items.filter(({ payment }) =>
-            payment.status.toLowerCase() === filter);
-        // Prioritize the oldest outstanding balance. Otherwise show the next
-        // upcoming due, or the most recent paid installment.
-        const overdue = matching.filter(({ payment }) => payment.status === 'Overdue')
-            .sort((a, b) => a.payment.dueDate.localeCompare(b.payment.dueDate));
+        const matching = paymentFilter === 'all' ? items : items.filter(({payment}) => payment.status.toLowerCase() === paymentFilter);
+        const overdue = matching.filter(({payment}) => payment.status === 'Overdue').sort((a,b)=>a.payment.dueDate.localeCompare(b.payment.dueDate));
         if (overdue.length) return overdue[0];
-        const pending = matching.filter(({ payment }) => payment.status === 'Pending')
-            .sort((a, b) => a.payment.dueDate.localeCompare(b.payment.dueDate));
+        const pending = matching.filter(({payment}) => payment.status === 'Pending').sort((a,b)=>a.payment.dueDate.localeCompare(b.payment.dueDate));
         if (pending.length) return pending[0];
-        return matching.find(({ payment }) => payment.status === 'Paid') || null;
+        return matching.find(({payment}) => payment.status === 'Paid') || null;
     }
-    function statusBadge(status) {
-        return `<span class="payment-status-text text-slate-700">${escHtml(status)}</span>`;
-    }
-    function tenancyBadge(tenant) {
-        const ended = tenant.status === 'Ended';
-        return `<span class="inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${ended ? 'bg-slate-200 text-slate-700' : 'bg-brand-100 text-brand-800'}">${ended ? 'Ended' : 'Active'}</span>`;
-    }
+    const statusBadge = status => `<span class="inline-flex rounded-full border border-slate-200 bg-white px-2 py-1 text-[10px] font-bold text-slate-700">${escHtml(status)}</span>`;
     function tenureLength(tenant) {
         if (!tenant.start_date || (tenant.status === 'Ended' && !tenant.end_date)) return 'Not available';
         const start = Date.parse(`${tenant.start_date}T00:00:00Z`);
         const end = Date.parse(`${tenant.status === 'Ended' ? tenant.end_date : currentPhilippineDate()}T00:00:00Z`);
         if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return 'Not available';
-        const days = Math.round((end - start) / 86400000);
+        const days = Math.round((end-start)/86400000);
         return `${days} day${days === 1 ? '' : 's'}`;
     }
     function paymentActions(item) {
         if (!item) return '';
-        const { payment, index } = item;
-        return `${payment.status !== 'Paid' ? `<button type="button" onclick="previewRentReminder(${index})" class="simple-icon-btn" title="Preview rent reminder" aria-label="Preview rent reminder"><i class="fa-solid fa-bell"></i></button>` : ''}
-                <button type="button" onclick="togglePaymentStatus(${index})" class="simple-icon-btn" title="${payment.status === 'Paid' ? 'Undo paid status' : 'Mark as paid'}" aria-label="${payment.status === 'Paid' ? 'Undo paid status' : 'Mark as paid'}"><i class="fa-solid fa-${payment.status === 'Paid' ? 'rotate-left' : 'check'}"></i></button>`;
+        const {payment,index} = item;
+        return `${payment.status !== 'Paid'
+            ? `<button type="button" onclick="previewRentReminder(${index})" class="simple-icon-btn" title="Preview rent reminder" aria-label="Preview rent reminder"><i class="fa-solid fa-bell" aria-hidden="true"></i></button>` : ''}
+            <button type="button" onclick="togglePaymentStatus(${index})" class="simple-icon-btn" title="${payment.status === 'Paid' ? 'Undo paid status' : 'Mark as paid'}" aria-label="${payment.status === 'Paid' ? 'Undo paid status' : 'Mark as paid'}"><i class="fa-solid fa-${payment.status === 'Paid' ? 'rotate-left' : 'check'}" aria-hidden="true"></i></button>`;
     }
 
+    // Cards summarize the tenancy without removing any details or payment actions.
     body.innerHTML = tenants.length ? tenants.map(tenant => {
         const items = byTenant.get(tenant.id) || [];
         const focus = pickDue(items);
         const due = focus?.payment;
-        const open = expandedTenantPaymentHistory.has(tenant.id);
-        const overdueCount = items.filter(({ payment }) => payment.status === 'Overdue').length;
-        const endButton = tenant.status === 'Active'
-            ? `<button type="button" onclick="endTenantAssignment('${escHtml(tenant.id)}')" class="simple-icon-btn text-rose-700" title="End tenancy" aria-label="End tenancy"><i class="fa-solid fa-door-open"></i></button>` : '';
-        const historyButton = `<button type="button" aria-expanded="${open}" aria-controls="tenant-history-${escHtml(tenant.id)}" onclick="toggleTenantPaymentHistory('${escHtml(tenant.id)}')" class="simple-icon-btn" title="${open ? 'Hide record' : `View record (${items.length} dues)`}" aria-label="${open ? 'Hide record' : 'View record'}"><i class="fa-solid fa-${open ? 'chevron-up' : 'file-lines'}"></i></button>`;
-        const history = open ? `<tr id="tenant-history-${escHtml(tenant.id)}" class="bg-slate-50">
-            <td colspan="7" class="px-4 py-3">
-                <div class="mb-3 rounded-lg border border-slate-200 bg-white p-3">
-                    <p class="text-[11px] font-bold text-slate-800 mb-2">Tenancy record — ${escHtml(tenant.tenant_name)} ${tenancyBadge(tenant)}</p>
-                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-4 gap-y-2 text-[11px] text-slate-700">
-                        <div><strong>Start date:</strong> ${escHtml(tenant.start_date || 'Not recorded')}</div>
-                        <div><strong>End date:</strong> ${escHtml(tenant.end_date || (tenant.status === 'Active' ? 'Ongoing' : 'Not recorded'))}</div>
-                        <div><strong>Expected move-out:</strong> ${escHtml(tenant.planned_end_date || 'Not specified')}</div>
-                        <div><strong>Tenancy length:</strong> ${escHtml(tenureLength(tenant))}</div>
-                        <div><strong>Assigned bed:</strong> ${escHtml(tenant.bed_slot || 'Not recorded')}</div>
-                        <div><strong>Monthly due day:</strong> ${escHtml(tenant.due_day || 'Not recorded')}</div>
-                        <div><strong>Rent:</strong> ${escHtml(formatPeso(tenant.monthly_rent))}</div>
-                        <div><strong>Phone:</strong> ${escHtml(tenant.tenant_phone || 'Not recorded')}</div>
-                        <div><strong>Email:</strong> ${escHtml(tenant.tenant_email || 'Not recorded')}</div>
-                        <div><strong>Recorded payments:</strong> ${items.length}</div>
-                    </div>
+        const listing = dormsData.find(d => String(d.id) === String(tenant.listing_id));
+        const propertyName = lookupPropertyName(tenant.listing_id);
+        const overdueCount = items.filter(({payment}) => payment.status === 'Overdue').length;
+        return `<article role="listitem" class="hb-tenant-card" data-hb-tenant-id="${escHtml(tenant.id)}">
+            <div class="hb-tenant-card-main">
+              <div class="hb-tenant-card-heading">
+                <h4 class="hb-tenant-card-name"><button type="button" onclick="openTenantRentDetails('${escHtml(tenant.id)}')">${escHtml(tenant.tenant_name || 'Tenant')}</button></h4>
+                <div class="hb-tenant-card-actions">
+                  <button type="button" class="hb-tenant-view-btn" onclick="openTenantRentDetails('${escHtml(tenant.id)}')"
+                    title="View tenant rent details" aria-label="View tenant details for ${escHtml(tenant.tenant_name || 'Tenant')}" aria-haspopup="dialog">
+                    <i class="fa-solid fa-eye" aria-hidden="true"></i>
+                  </button>
+                  ${tenant.status === 'Active' ? `<button type="button" class="hb-tenant-archive-icon" onclick="setTenantArchived('${escHtml(tenant.id)}', ${hbTenantIsArchived(tenant) ? 'false' : 'true'})"
+                    title="${hbTenantIsArchived(tenant) ? 'Restore tenant' : 'Archive tenant'}" aria-label="${hbTenantIsArchived(tenant) ? 'Restore' : 'Archive'} ${escHtml(tenant.tenant_name || 'tenant')}">
+                    <i class="fa-solid fa-${hbTenantIsArchived(tenant) ? 'box-open' : 'box-archive'}" aria-hidden="true"></i>
+                  </button>` : ''}
                 </div>
-                <p class="text-[11px] font-bold text-slate-700 mb-2">Monthly payment history</p>
-                <div class="overflow-x-auto"><table class="w-full text-xs text-left">
-                    <thead><tr class="text-slate-500 border-b border-slate-200">
-                        <th class="p-2">Due Date</th><th class="p-2">Amount</th>
-                        <th class="p-2">Status</th><th class="p-2 text-right">Actions</th>
-                    </tr></thead><tbody>${items.map(item => `<tr data-hb-payment-id="${escHtml(item.payment.id)}" class="border-b border-slate-100">
-                        <td class="p-2 whitespace-nowrap">${escHtml(item.payment.dueDate)}</td>
-                        <td class="p-2 whitespace-nowrap font-semibold">${escHtml(formatPeso(item.payment.amount))}</td>
-                        <td class="p-2">${statusBadge(item.payment.status)}</td>
-                        <td class="p-2"><div class="flex flex-wrap justify-end gap-1.5">${paymentActions(item)}</div></td>
-                    </tr>`).join('')}</tbody></table></div>
-            </td>
-        </tr>` : '';
-        return `<tr data-hb-tenant-id="${escHtml(tenant.id)}" class="hover:bg-slate-50 align-top">
-            <td class="p-3"><strong class="block text-slate-900">${escHtml(tenant.tenant_name)}</strong>
-                <span class="block text-slate-500 my-1">${escHtml(tenant.tenant_phone || '')}</span>
-                ${tenancyBadge(tenant)}</td>
-            <td class="p-3">${escHtml(lookupPropertyName(tenant.listing_id))}
-                <span class="block text-brand-700">${escHtml(tenant.room_name)}</span>
-                <span class="block text-[10px] text-slate-500">Bed: ${escHtml(tenant.bed_slot || 'Not recorded')}</span>
-                <span class="block text-[10px] text-slate-500">Started: ${escHtml(tenant.start_date || 'Not recorded')}</span>
-                ${tenant.status === 'Ended' ? `<span class="block text-[10px] font-semibold text-slate-600">Ended: ${escHtml(tenant.end_date || 'Not recorded')}</span>` : ''}</td>
-            <td class="p-3 font-semibold whitespace-nowrap">${escHtml(formatPeso(tenant.monthly_rent))}</td>
-            <td class="p-3 whitespace-nowrap text-slate-600">${escHtml(tenant.status==='Ended' ? (tenant.end_date || 'Ended') : (tenant.planned_end_date || 'Not recorded'))}</td>
-            <td class="p-3 whitespace-nowrap">${due ? escHtml(due.dueDate) : 'No due generated'}
-                ${overdueCount > 1 && filter === 'all' ? `<span class="block text-[10px] text-rose-600">${overdueCount} overdue dues</span>` : ''}</td>
-            <td class="p-3">${due ? statusBadge(due.status) : '<span class="text-slate-400">—</span>'}</td>
-            <td class="p-3"><div class="flex flex-wrap justify-end gap-1.5">
-                ${paymentActions(focus)}${historyButton}${endButton}
-            </div></td>
-        </tr>${history}`;
-    }).join('') : `<tr><td colspan="7" class="p-6 text-center text-slate-500">${filter === 'all'
-        ? 'No tenancy records match the selected filters. Assign a tenant from My Property Listings.'
-        : 'No tenancy records match the selected payment and tenancy filters.'}</td></tr>`;
+              </div>
+              <p class="hb-tenant-card-line"><i class="fa-solid fa-phone" aria-hidden="true"></i><span>${escHtml(tenant.tenant_phone || 'Phone not recorded')}</span></p>
+              <p class="hb-tenant-card-line"><i class="fa-solid fa-building" aria-hidden="true"></i><span>${escHtml(propertyName)}</span></p>
+              <p class="hb-tenant-card-line"><i class="fa-solid fa-bed" aria-hidden="true"></i><span>${escHtml(tenant.room_name || 'Room not recorded')}</span></p>
+              <div class="hb-tenant-finance-row">
+                <div class="hb-tenant-summary" aria-label="Rent and payment summary">
+                  <div class="hb-tenant-summary-item is-rent"><small>Monthly rent</small><strong>${escHtml(formatPeso(tenant.monthly_rent))}</strong></div>
+                  <div class="hb-tenant-summary-item"><small>Relevant due</small><strong>${escHtml(due ? hbRentalFormatDate(due.dueDate) : 'No due')}</strong></div>
+                  <div class="hb-tenant-summary-item${due?.status === 'Overdue' ? ' is-overdue' : ''}"><small>Due status</small><strong>${escHtml(due?.status || 'No dues')}</strong></div>
+                </div>
+                <div class="hb-tenant-qr-frame" data-hb-rental-qr-id="${escHtml(tenant.id)}"
+                  role="img" aria-label="Unique QR code for ${escHtml(tenant.tenant_name || 'Tenant')}"
+                  title="Scan to view this tenant's read-only rental information"></div>
+              </div>
+            </div>
+        </article>`;
+    }).join('') : `<p class="hb-tenant-empty">${searchText
+        ? 'No tenants match your search.'
+        : hbTenantArchiveView ? 'No archived tenancies yet.'
+        : paymentFilter === 'all' ? 'No current tenants yet. Assign a tenant from My Property Listings.'
+        : 'No current tenants match the selected payment status.'}</p>`;
 
-    const active = tenantRecords.filter(tenant => tenant.status === 'Active');
-    const ended = tenantRecords.filter(tenant => tenant.status === 'Ended');
-    const unpaid = all.filter(payment => payment.status !== 'Paid');
-    const overdue = all.filter(payment => payment.status === 'Overdue');
-    const paid = all.filter(payment => payment.status === 'Paid');
+    hbRenderTenantQrs(tenants);
+
+    // Keep the existing summary data source and calculations unchanged.
+    const active = tenantRecords.filter(t => t.status === 'Active');
+    const ended = tenantRecords.filter(t => t.status === 'Ended');
+    const unpaid = all.filter(p => p.status !== 'Paid');
+    const overdue = all.filter(p => p.status === 'Overdue');
     const blocks = [
         ['Active / Ended', `${active.length} / ${ended.length}`, 'Current / archived tenancies'],
-        ['Unpaid Dues', formatPeso(unpaid.reduce((sum, payment) => sum + payment.amount, 0)), 'Pending and overdue'],
-        ['Overdue Dues', formatPeso(overdue.reduce((sum, payment) => sum + payment.amount, 0)), `${overdue.length} overdue records`]
+        ['Unpaid Dues', formatPeso(unpaid.reduce((sum,p) => sum+p.amount,0)), 'Pending and overdue'],
+        ['Overdue Dues', formatPeso(overdue.reduce((sum,p) => sum+p.amount,0)), `${overdue.length} overdue records`]
     ];
-    document.getElementById('rentTrackerSummary').innerHTML = blocks.map(([title, value, detail]) => `
-        <div class="bg-slate-50 border border-slate-200 rounded-xl p-3">
-          <p class="text-[10px] text-slate-500 font-bold uppercase">${escHtml(title)}</p>
-          <p class="text-xl font-black text-slate-900 mt-1">${escHtml(value)}</p>
-          <p class="text-[10px] text-slate-500 mt-1">${escHtml(detail)}</p>
-        </div>`).join('');
+    const summary = document.getElementById('rentTrackerSummary');
+    if (summary) summary.innerHTML = blocks.map(([title,value,detail]) => `<div class="bg-slate-50 border border-slate-200 rounded-xl p-3"><p class="text-[10px] text-slate-500 font-bold uppercase">${escHtml(title)}</p><p class="text-xl font-black text-slate-900 mt-1">${escHtml(value)}</p><p class="text-[10px] text-slate-500 mt-1">${escHtml(detail)}</p></div>`).join('');
+
+    // The modal always uses the full payment history, even when a card filter
+    // restricts the visible grid, matching the original expanded row behavior.
+    if (hbTenantRentOpenId !== null) {
+        const tenant = tenantRecords.find(t => String(t.id) === hbTenantRentOpenId);
+        if (!tenant) { closeTenantRentDetails(); return; }
+        const items = byTenant.get(tenant.id) || [];
+        const propName = lookupPropertyName(tenant.listing_id);
+        document.getElementById('hbTenantRentTitle').textContent = tenant.tenant_name || 'Tenant details';
+        document.getElementById('hbTenantRentSubtitle').textContent = `${propName} • ${tenant.room_name || 'Room'}`;
+        const pairs = [
+            ['Property',propName],['Room',tenant.room_name || 'Not recorded'],
+            ['Assigned bed',tenant.bed_slot || 'Not recorded'],
+            ['Start date',tenant.start_date || 'Not recorded'],
+            ['End date',tenant.end_date || (tenant.status === 'Active' ? 'Ongoing' : 'Not recorded')],
+            ['Expected move-out',tenant.planned_end_date || 'Not specified'],
+            ['Tenancy length',tenureLength(tenant)],
+            ['Monthly due day',tenant.due_day || 'Not recorded'],
+            ['Rent',formatPeso(tenant.monthly_rent)],
+            ['Phone',tenant.tenant_phone || 'Not recorded'],
+            ['Email',tenant.tenant_email || 'Not recorded'],
+            ['Recorded payments',items.length]
+        ];
+        const overdueCount = items.filter(({payment}) => payment.status === 'Overdue').length;
+        const detailsRoot = document.getElementById('hbTenantRentDetails');
+        const tenancyExpanded = Boolean(detailsRoot.querySelector('details[data-hb-tenant-section="info"]')?.open);
+        const paymentsExpanded = Boolean(detailsRoot.querySelector('details[data-hb-tenant-section="payments"]')?.open);
+        const editing = hbTenantEditingId === String(tenant.id) && tenant.status === 'Active';
+        // Never replace user-entered values during background payment refreshes.
+        if (editing && detailsRoot.querySelector('#hbTenantEditForm')) return;
+        const editFields = editing ? `
+            <form id="hbTenantEditForm" class="hb-tenant-edit-form" onsubmit="submitTenantEdit(event)">
+              <div class="hb-tenant-edit-grid">
+                <label><span>Tenant full name <span aria-hidden="true" class="text-red-600">*</span></span><input id="hbTenantEditName" name="tenantName" class="input-editor" value="${escHtml(tenant.tenant_name || '')}" required minlength="2" maxlength="150" autocomplete="name"></label>
+                <label><span>Phone number <span aria-hidden="true" class="text-red-600">*</span></span><input name="tenantPhone" class="input-editor" type="tel" value="${escHtml(tenant.tenant_phone || '')}" required minlength="7" maxlength="35" autocomplete="tel"></label>
+                <label><span>Email <span aria-hidden="true" class="text-red-600">*</span></span><input name="tenantEmail" class="input-editor" type="email" value="${escHtml(tenant.tenant_email || '')}" required maxlength="250" autocomplete="email"></label>
+                <label><span>Monthly rent (₱) <span aria-hidden="true" class="text-red-600">*</span></span><input name="monthlyRent" class="input-editor" type="number" min="0.01" max="10000000" step="0.01" value="${escHtml(tenant.monthly_rent)}" required></label>
+                <label><span>Monthly due day <span aria-hidden="true" class="text-red-600">*</span></span><input name="dueDay" class="input-editor" type="number" min="1" max="31" step="1" value="${escHtml(tenant.due_day)}" required></label>
+                <label>Expected move-out date <span class="hb-tenant-edit-optional">Optional</span><input name="plannedEnd" class="input-editor" type="date" min="${currentPhilippineDate()}" value="${escHtml(tenant.planned_end_date || '')}"></label>
+              </div>
+              <p class="hb-tenant-edit-note">Property, room, assigned bed, move-in date, and tenancy status remain unchanged. Updated rent terms affect unpaid installments from next month; past and paid records are preserved.</p>
+              <div class="hb-tenant-edit-actions">
+                <button type="button" class="hb-tenant-edit-cancel" onclick="cancelTenantEdit()">Cancel</button>
+                <button type="submit" class="hb-tenant-edit-save"><i class="fa-solid fa-check" aria-hidden="true"></i> Save Changes</button>
+              </div>
+            </form>` : `<div class="hb-tenant-details-grid">${pairs.map(([label,value])=>`<div class="hb-tenant-detail-pair"><small>${escHtml(label)}</small><span>${escHtml(value)}</span></div>`).join('')}</div>`;
+        detailsRoot.innerHTML = `
+            <details class="hb-tenant-block" data-hb-tenant-section="info" ${tenancyExpanded || editing ? 'open' : ''}>
+                <summary>
+                    <h3 id="hbTenantInfoHeading"><i class="fa-solid fa-address-card mr-2 text-green-700" aria-hidden="true"></i>Tenancy information</h3>
+                    <div class="hb-tenant-toggle-meta">${statusBadge(tenant.status === 'Active' ? 'Active' : 'Ended')}
+                        <i class="hb-tenant-chevron fa-solid fa-chevron-down" aria-hidden="true"></i></div>
+                </summary>
+                <div class="hb-tenant-collapsible-content hb-tenant-info-content${tenant.status === 'Active' && !editing ? ' has-tenant-edit' : ''}">
+                    ${tenant.status === 'Active' && !editing ? `<button type="button" onclick="event.preventDefault(); event.stopPropagation(); openTenantEdit('${escHtml(tenant.id)}')" class="hb-tenant-edit-trigger" title="Edit Tenancy Information" aria-label="Edit Tenancy Information"><i class="fa-solid fa-pen-to-square" aria-hidden="true"></i></button>` : ''}
+                    ${editFields}
+                </div>
+            </details>
+            <details class="hb-tenant-block" data-hb-tenant-section="payments" ${paymentsExpanded ? 'open' : ''}>
+                <summary>
+                    <h3 id="hbTenantPaymentsHeading"><i class="fa-solid fa-receipt mr-2 text-green-700" aria-hidden="true"></i>Monthly payment history</h3>
+                    <div class="hb-tenant-toggle-meta"><span>${items.length} installment${items.length === 1 ? '' : 's'}${overdueCount ? ` · ${overdueCount} overdue` : ''}</span>
+                        <i class="hb-tenant-chevron fa-solid fa-chevron-down" aria-hidden="true"></i></div>
+                </summary>
+                <div class="hb-tenant-collapsible-content">
+                  ${items.length ? `<div class="overflow-x-auto"><table class="hb-tenant-dues-table"><thead><tr><th>Due Date</th><th>Amount</th><th>Status</th><th>Actions</th></tr></thead>
+                    <tbody>${items.map(item => `<tr data-hb-payment-id="${escHtml(item.payment.id)}"><td>${escHtml(item.payment.dueDate)}</td><td class="font-semibold">${escHtml(formatPeso(item.payment.amount))}</td><td>${statusBadge(item.payment.status)}</td><td><div class="inline-flex flex-wrap justify-end gap-2">${paymentActions(item)}</div></td></tr>`).join('')}</tbody>
+                    </table></div>` : '<p class="text-sm text-slate-500">No monthly rent records have been generated yet.</p>'}
+                </div>
+            </details>
+            ${tenant.status === 'Active' ? `<section class="flex flex-wrap justify-end pt-4"><button type="button" onclick="endTenantAssignment('${escHtml(tenant.id)}')" class="inline-flex items-center gap-2 px-4 py-2 border border-rose-200 rounded-lg text-xs font-bold text-rose-700 bg-white hover:bg-rose-50"><i class="fa-solid fa-door-open" aria-hidden="true"></i> End tenancy</button></section>` : ''}`;
+    }
 }
+
 function updateTenantRoomChoices(preferred = null) {
     const listingId = document.getElementById('tenantListing').value;
     const listing = getOwnerListings().find(d => d.id === listingId);
@@ -1536,7 +2005,7 @@ function syncDemoRentPayments() {
             if (monthDate > new Date(Date.UTC(y,m,1))) break; // next month included
             const due=makeDueDate(year,month,Number(t.due_day));
             if (due >= t.start_date && (!t.end_date || due<=t.end_date) &&
-                !rentRecords.some(r=>r.tenancy_id===t.id && r.due_date===due)) {
+                !rentRecords.some(r=>r.tenancy_id===t.id && r.due_date.slice(0,7)===due.slice(0,7))) {
                 rentRecords.push({id:crypto.randomUUID(),tenancy_id:t.id,
                     due_date:due,amount_due:t.monthly_rent,paid_at:null});
             }
@@ -1626,7 +2095,7 @@ async function submitTenantAssignment(event) {
                 tenant_name:payload.tenantName,tenant_phone:payload.phone,
                 tenant_email:payload.email,monthly_rent:payload.monthlyRent,
                 start_date:payload.startDate,due_day:payload.dueDay,status:'Active',
-                end_date:null,planned_end_date:payload.plannedEndDate,announcement_token:crypto.randomUUID(),source_hold_id:payload.holdId});
+                end_date:null,planned_end_date:payload.plannedEndDate,announcement_token:crypto.randomUUID(),rental_qr_token:crypto.randomUUID(),source_hold_id:payload.holdId});
             room.beds.find(b=>b.id===bedSlot).status='Occupied';
             if (payload.plannedEndDate) room.beds.find(b=>b.id===bedSlot).availableFrom=payload.plannedEndDate;
             if (payload.holdId) {
@@ -1671,8 +2140,11 @@ async function endTenantAssignment(tenancyId) {
             updateDemoRoomOccupancy(tenant.listing_id,tenant.room_name);
             refreshListingViews();
         }
+        // Ended status automatically places this record in Archive, including in demo mode.
+        if (hbTenantRentOpenId === String(tenancyId)) closeTenantRentDetails();
+        renderAdminTables();
         refreshDashboardStats();renderAnalytics();
-        showToast('Tenancy ended; room availability updated.', 'success');
+        showToast('Tenancy ended and moved to Archive; room availability updated.', 'success');
     } catch (err) {showToast(`Could not end tenancy: ${err.message}`, 'error');}
 }
 async function loadOwnerRentData() {
@@ -1696,6 +2168,7 @@ async function loadOwnerRentData() {
 
 
 function switchAdminTab(tabName) {
+    if (tabName !== 'payments' && hbTenantRentOpenId !== null) closeTenantRentDetails();
     if (expandedOwnerListingId !== null) closeOwnerRoomDetailsModal();
     const names = ['Overview','Visitations','Reservations','Payments','Listings','Chats','Analytics','Announcements'];
     const title = tabName.charAt(0).toUpperCase() + tabName.slice(1);
@@ -1739,6 +2212,16 @@ function switchAdminTab(tabName) {
     if (tabName === 'reservations') loadAdvanceReservations();
 }
 
+// Hide zero notification counts across the owner sidebar; show the existing oval only for positive counts.
+function hbSetOwnerSidebarCount(badgeId, countValue) {
+    const badge = document.getElementById(badgeId);
+    if (!badge) return;
+    const count = Math.max(0, Math.trunc(Number(countValue) || 0));
+    badge.textContent = String(count);
+    badge.style.display = count > 0 ? '' : 'none';
+    badge.classList.toggle('hidden', count === 0);
+}
+
 function renderAdminTables() {
     const holds = getOwnerHoldList();
     const table = document.getElementById('adminVisitationsTable');
@@ -1767,8 +2250,8 @@ function renderAdminTables() {
     }).join('') : '<tr><td colspan="6" class="p-5 text-center text-slate-400">No visitation requests yet.</td></tr>';
     renderRentTracker();
     const overdueCount = getPaymentViewRecords().filter(p => p.status === 'Overdue').length;
-    document.getElementById('badgeVisitCount').textContent = holds.filter(v => v.status === 'Pending Approval').length;
-    document.getElementById('badgeOverdueCount').textContent = overdueCount;
+    hbSetOwnerSidebarCount('badgeVisitCount', holds.filter(v => v.status === 'Pending Approval').length);
+    hbSetOwnerSidebarCount('badgeOverdueCount', overdueCount);
     document.getElementById('statPendingVisits').textContent = holds.filter(v => v.status === 'Pending Approval').length;
     document.getElementById('statActiveHolds').textContent = holds.filter(v => v.status === 'Pending Approval' && (v.expires_at || v.timestamp) && new Date(v.expires_at || new Date(new Date(v.timestamp).getTime() + 86400000)) > new Date()).length;
     document.getElementById('statOverdueCount').textContent = overdueCount;
@@ -3210,42 +3693,145 @@ async function refreshStudentChat() {
         if (currentPortal==='student') markStudentChatSeen(messages);
     } catch (err) { console.warn('Chat refresh failed:',err.message); }
 }
-async function loadOwnerInbox() {
+// Owner message counts are STUDENT messages not yet viewed, not conversation totals.
+// Live counts/read cursors are owner-authorized in Supabase; demo cursors are persisted
+// only for the local preview. System messages and the owner's replies are excluded.
+let hbOwnerInboxRequestSerial = 0;
+let hbOwnerChatOpenSerial = 0;
+function hbOwnerChatVisible() {
+    return currentPortal === 'owner' &&
+      !document.getElementById('tabContentChats')?.classList.contains('hidden') &&
+      document.visibilityState !== 'hidden' &&
+      (typeof document.hasFocus !== 'function' || document.hasFocus());
+}
+function hbOwnerDemoChatName(conversation) {
+    const id = String(conversation.id);
+    const hold = [...getOwnerHoldList(),...studentHolds].filter(h =>
+        String(h.conversationId || h.chat_conversation_id || '') === id)
+      .sort((a,b)=>String(b.timestamp || b.created_at || '').localeCompare(String(a.timestamp || a.created_at || '')))[0];
+    const advance = (typeof hbDemoAdvance !== 'undefined' ? hbDemoAdvance : [])
+      .filter(a => String(a.conversationId || a.conversation_id || '') === id)
+      .sort((a,b)=>String(b.createdAt || b.created_at || '').localeCompare(String(a.createdAt || a.created_at || '')))[0];
+    const contact = advance || hold;
+    const email = String(contact?.email || contact?.studentEmail || contact?.student_email || '').toLowerCase();
+    const tenant = email && tenantRecords.find(t =>
+      String(t.listing_id || t.listingId) === String(conversation.listingId) &&
+      String(t.tenant_email || t.email || '').toLowerCase() === email);
+    return String(tenant?.tenant_name || tenant?.tenantName ||
+      contact?.studentName || contact?.student_name || 'Student inquiry');
+}
+function hbOwnerInboxCount() {
+    return ownerConversations.reduce((sum,c)=>sum + (Number(c.unread_count) || 0),0);
+}
+function hbRenderOwnerInbox() {
+    const badge=document.getElementById('badgeChatCount');
+    const count=hbOwnerInboxCount();
+    hbSetOwnerSidebarCount('badgeChatCount', count);
+    if (badge) badge.setAttribute('aria-label',`${count} unread student message${count===1?'':'s'}`);
+    const list=document.getElementById('ownerConversationList');
+    if (!list) return;
+    list.innerHTML=ownerConversations.length ? ownerConversations.map(c=>{
+        const name = String(c.student_name || 'Student inquiry').trim() || 'Student inquiry';
+        const listing = String(c.listing_title || c.listings?.title || lookupPropertyName(c.listing_id));
+        const unseen = Number(c.unread_count) || 0;
+        return `<button type="button" onclick="openOwnerConversation('${escHtml(c.id)}')"
+          class="w-full text-left px-3 py-3 border rounded-lg transition ${ownerConversationId===c.id?'bg-brand-50 border-brand-500':'bg-white border-slate-200'} hover:bg-slate-50"
+          aria-label="Open conversation with ${escHtml(name)} about ${escHtml(listing)}">
+          <span class="flex items-center justify-between gap-2">
+            <strong class="text-xs text-slate-900 break-words min-w-0">${escHtml(name)}</strong>
+            ${unseen ? `<span class="shrink-0 inline-flex items-center justify-center rounded-full bg-brand-600 text-white text-[10px] font-bold min-w-5 px-1.5 h-5" aria-label="${unseen} unread messages">${unseen}</span>` : ''}
+          </span>
+          <span class="block text-[11px] text-slate-600 mt-1 break-words">${escHtml(listing)}</span>
+          <span class="block text-[10px] text-slate-400 mt-1">${escHtml(hbChatTimestamp(c.updated_at||c.updatedAt))}</span>
+        </button>`;
+    }).join('') : '<p class="p-3 text-xs text-slate-400">No student messages yet.</p>';
+}
+async function loadOwnerInbox({skipOpen=false} = {}) {
+    const serial=++hbOwnerInboxRequestSerial;
+    let conversations;
     if (HomeboundStore.configured) {
         if (!activeOwner) return;
-        try { ownerConversations = await HomeboundStore.listConversations(); }
-        catch (err) { showToast(`Could not load conversations: ${err.message}`, 'error'); return; }
-    } else {
-        ownerConversations = [...demoConversations].sort((a,b)=>String(b.updatedAt).localeCompare(String(a.updatedAt)))
-            .map(c => ({ id:c.id, listing_id:c.listingId, updated_at:c.updatedAt }));
-    }
-    document.getElementById('badgeChatCount').textContent = ownerConversations.length;
-    renderOwnerOverviewDetails();
-    const list = document.getElementById('ownerConversationList');
-    list.innerHTML = ownerConversations.length ? ownerConversations.map(c =>
-        `<button type="button" onclick="openOwnerConversation('${c.id}')" class="block w-full text-left p-3 border rounded-lg ${ownerConversationId===c.id?'bg-brand-50 border-brand-500':'bg-white border-slate-200'} hover:bg-brand-50">
-           <strong class="block text-xs">${escHtml(c.listings?.title || lookupPropertyName(c.listing_id))}</strong>
-           <span class="text-[10px] text-slate-500">${escHtml(hbChatTimestamp(c.updated_at||c.updatedAt))}</span></button>`
-    ).join('') : '<p class="p-3 text-xs text-slate-400">No student messages yet.</p>';
-    if (ownerConversationId && ownerConversations.some(c => c.id===ownerConversationId)) await openOwnerConversation(ownerConversationId,false);
-}
-async function openOwnerConversation(id,refreshList = true) {
-    ownerConversationId = id;
-    document.getElementById('ownerChatInput').disabled = false;
-    document.getElementById('ownerChatSend').disabled = false;
-    document.getElementById('ownerChatImage').disabled = false;
-    const conv = ownerConversations.find(c => c.id===id);
-    document.getElementById('ownerConversationTitle').textContent = `Conversation about ${conv?.listings?.title || lookupPropertyName(conv?.listing_id)}`;
-    const box = document.getElementById('ownerChatMessages');
-    try {
-        const messages = HomeboundStore.configured ? await HomeboundStore.ownerMessages(id)
-            : (demoConversations.find(c => c.id===id)?.messages || []);
-        box.innerHTML = '';
-        messages.forEach(m => appendChatMessage(m.body,m.sender,'ownerChatMessages',m.created_at || m.createdAt));
-        if (refreshList) {
-            document.querySelectorAll('#ownerConversationList button').forEach(btn => btn.classList.remove('border-brand-500','bg-brand-50'));
+        // This RPC resolves verified student names and aggregates unread student messages.
+        try {
+            const {data,error}=await HomeboundStore.getClient().rpc('homebound_owner_chat_inbox');
+            if (error) throw error;
+            conversations=Array.isArray(data)?data:[];
+        } catch(err) {
+            console.warn('Owner inbox failed:',err);
+            showToast(`Could not load messages. Apply the owner inbox SQL migration: ${err.message}`,'error');
+            return;
         }
-    } catch (err) { showToast(`Could not open chat: ${err.message}`, 'error'); }
+    } else {
+        conversations=[...demoConversations]
+          .sort((a,b)=>String(b.updatedAt).localeCompare(String(a.updatedAt)))
+          .map(c=>({id:c.id,listing_id:c.listingId,updated_at:c.updatedAt,
+              student_name:hbOwnerDemoChatName(c),
+              listing_title:lookupPropertyName(c.listingId),
+              unread_count:(c.messages || []).filter(m=>m.sender==='student' &&
+                !(c.ownerSeenStudentIds || []).includes(m.id)).length}));
+    }
+    if(serial!==hbOwnerInboxRequestSerial)return; // a fresher inbox refresh has completed
+    ownerConversations=conversations;
+    hbRenderOwnerInbox();
+    renderOwnerOverviewDetails();
+    // Do not auto-mark the selected conversation read while another owner tab
+    // or browser tab is visible. That would wrongly clear its unread count.
+    if(!skipOpen && hbOwnerChatVisible() && ownerConversationId &&
+       ownerConversations.some(c=>String(c.id)===String(ownerConversationId)))
+       await openOwnerConversation(ownerConversationId,false);
+}
+async function openOwnerConversation(id,refreshList=true) {
+    const serial=++hbOwnerChatOpenSerial;
+    ownerConversationId=id;
+    const conv=ownerConversations.find(c=>String(c.id)===String(id));
+    if(!conv) return;
+    document.getElementById('ownerChatInput').disabled=false;
+    document.getElementById('ownerChatSend').disabled=false;
+    document.getElementById('ownerChatImage').disabled=false;
+    const name=String(conv.student_name || 'Student inquiry');
+    const listing=String(conv.listing_title || conv.listings?.title || lookupPropertyName(conv.listing_id));
+    document.getElementById('ownerConversationTitle').textContent=`${name} · ${listing}`;
+    const box=document.getElementById('ownerChatMessages');
+    try {
+        let messages;
+        if (HomeboundStore.configured) {
+            // Load the most recent 200 so the read marker covers the newest
+            // messages that were actually rendered, not the oldest 200.
+            const {data,error}=await HomeboundStore.getClient().from('chat_messages')
+              .select('*').eq('conversation_id',id)
+              .order('created_at',{ascending:false}).limit(200);
+            if(error)throw error;
+            messages=(data || []).reverse();
+        } else {
+            messages=demoConversations.find(c=>String(c.id)===String(id))?.messages || [];
+        }
+        if(serial!==hbOwnerChatOpenSerial || String(ownerConversationId)!==String(id))return;
+        box.innerHTML='';
+        messages.forEach(m=>appendChatMessage(m.body,m.sender,'ownerChatMessages',m.created_at || m.createdAt));
+        if(hbOwnerChatVisible()) {
+            const visibleStudents=messages.filter(m=>m.sender==='student' && m.id);
+            if(visibleStudents.length) {
+                if(HomeboundStore.configured) {
+                    // Only the last student message ACTUALLY DISPLAYED is marked read.
+                    // A concurrent/newer message will remain unread in the badge.
+                    const last=visibleStudents[visibleStudents.length-1];
+                    const {error}=await HomeboundStore.getClient().rpc('homebound_owner_mark_chat_read',{
+                        p_conversation_id:id,p_last_visible_student_message_id:last.id
+                    });
+                    if(error) console.warn('Could not mark owner messages read:',error.message);
+                } else {
+                    const conversation=demoConversations.find(c=>String(c.id)===String(id));
+                    if(conversation) {
+                        conversation.ownerSeenStudentIds=[...new Set([
+                            ...(conversation.ownerSeenStudentIds||[]),...visibleStudents.map(m=>m.id)
+                        ])].slice(-1000);
+                        saveDemoConversations();
+                    }
+                }
+                await loadOwnerInbox({skipOpen:true});
+            } else if(refreshList) hbRenderOwnerInbox();
+        }
+    } catch(err) {showToast(`Could not open chat: ${err.message}`,'error');}
 }
 let ownerImagePreviewUrl = null;
 // Keep attachment action visible, even before the landlord has selected a chat.
@@ -3615,8 +4201,8 @@ function homeboundAnalyticsMonths() {
     const mode = control?.value || 'all';
     const inputs = document.getElementById('analyticsRangeControls');
     inputs?.classList.toggle('hidden', mode !== 'range');
-    const now = new Date();
-    const today = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
+    const today=currentPhilippineDate().slice(0,7);
+    const now = new Date(Number(today.slice(0,4)),Number(today.slice(5,7))-1,1);
     const initial = new Date(now.getFullYear(),now.getMonth()-5,1);
     const defaultStart = `${initial.getFullYear()}-${String(initial.getMonth()+1).padStart(2,'0')}`;
     const fromInput=document.getElementById('analyticsStartMonth');
@@ -3661,11 +4247,11 @@ async function openPrescriptiveTarget(tab, kind, id, roomName = '') {
         setTimeout(() => element.classList.remove('ring-2','ring-emerald-500','bg-emerald-50'), 5500);
     };
     if (tab === 'payments' && ['tenant','payment'].includes(kind)) {
-        // Clear filters so even an ended tenancy or an overdue historical due is visible.
+        // Clear the search and payment filter before navigating to a related tenant.
         const statusFilter = document.getElementById('paymentStatusFilter');
-        const tenancyFilter = document.getElementById('tenancyStatusFilter');
+        const tenantSearch = document.getElementById('hbTenantSearch');
         if (statusFilter) statusFilter.value = 'all';
-        if (tenancyFilter) tenancyFilter.value = 'all';
+        if (tenantSearch) tenantSearch.value = '';
         if (ownerRentLoadInProgress) {
             // Do not compete with a Supabase load started by switchAdminTab.
             for (let i=0;i<20 && ownerRentLoadInProgress;i++)
@@ -3673,17 +4259,18 @@ async function openPrescriptiveTarget(tab, kind, id, roomName = '') {
         }
         const payment = kind === 'payment' ? rentRecords.find(p => String(p.id) === String(id)) : null;
         const tenantId = payment ? payment.tenancy_id : id;
-        if (!tenantRecords.some(t => String(t.id) === String(tenantId))) {
+        const targetTenant = tenantRecords.find(t => String(t.id) === String(tenantId));
+        if (!targetTenant) {
             showToast('The affected tenant record could not be found. Try refreshing your rent data.', 'info');
             return;
         }
-        expandedTenantPaymentHistory.add(tenantId);
+        // Ended/manually archived tenants can only appear inside Archive.
+        hbTenantArchiveView = hbTenantIsArchived(targetTenant);
         renderRentTracker();
-        const tenantRow = [...document.querySelectorAll('#adminPaymentsTable tr[data-hb-tenant-id]')]
-            .find(row => row.dataset.hbTenantId === String(tenantId));
-        const dueRow = payment ? [...document.querySelectorAll('#adminPaymentsTable tr[data-hb-payment-id]')]
-            .find(row => row.dataset.hbPaymentId === String(id)) : null;
-        highlight(dueRow || tenantRow);
+        const tenantCard = [...document.querySelectorAll('#adminPaymentsTable [data-hb-tenant-id]')]
+            .find(card => card.dataset.hbTenantId === String(tenantId));
+        if (tenantCard) highlight(tenantCard);
+        openTenantRentDetails(tenantId, payment?.id || null);
         return;
     }
     if (tab === 'listings' && ['listing','room'].includes(kind)) {
@@ -3863,76 +4450,246 @@ function renderPrescriptiveAnalytics(period, listings, chats, holds, payments, o
         </article>`).join('');
 }
 
+// Month keys for recorded timestamps use Manila time when a timezone is supplied.
+// Pure YYYY-MM-DD due dates remain in their scheduled calendar month.
+function hbAnalyticsMonthOf(value) {
+    const raw=String(value||'').trim();
+    if (!raw) return '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw.slice(0,7);
+    if (raw.includes('T')) {
+        const date=new Date(raw);
+        if (!Number.isNaN(date.getTime())) {
+            const parts=new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Manila',year:'numeric',month:'2-digit'}).formatToParts(date);
+            const get=k=>parts.find(part=>part.type===k)?.value;
+            return `${get('year')}-${get('month')}`;
+        }
+    }
+    const m=raw.slice(0,7);
+    return /^\d{4}-(0[1-9]|1[0-2])$/.test(m)?m:'';
+}
+function hbAnalyticsSet(id,value) {
+    const el=document.getElementById(id);
+    if(el)el.textContent=String(value);
+}
+function hbAnalyticsEmpty(id,isEmpty) {
+    document.getElementById(id)?.classList.toggle('hidden',!isEmpty);
+}
+function hbAnalyticsMoneyAxis(value) {
+    const v=Number(value||0);
+    return v>=1000000?`₱${(v/1000000).toFixed(v%1000000===0?0:1)}m`:
+        v>=1000?`₱${(v/1000).toFixed(v%1000===0?0:1)}k`:`₱${v}`;
+}
+async function hbRefreshAnalyticsData() {
+    const button=document.getElementById('hbAnalyticsRefresh');
+    if(button?.disabled)return;
+    if(button){button.disabled=true;button.setAttribute('aria-busy','true');}
+    try {
+        if(HomeboundStore.configured && activeOwner) {
+            // Fetch owner data without marking any conversation as read.
+            await Promise.all([loadOwnerInbox({skipOpen:true}),loadOwnerHolds(),loadOwnerRentData()]);
+        }
+        renderAnalytics();
+        if(typeof renderHomeboundForecast==='function')renderHomeboundForecast();
+    } catch(error) {
+        console.warn('Analytics refresh failed:',error);
+        showToast('Some analytics data could not be refreshed. Check your connection.','error');
+    } finally {
+        if(button){button.disabled=false;button.removeAttribute('aria-busy');}
+    }
+}
+
+// A live 30-day scheduling snapshot, independent of the Analytics month filter.
+// Expected dates come from saved ACTIVE tenancy records, not forecast guesses.
+function renderAnalyticsUpcomingMoveouts(ownerListings) {
+    const list=document.getElementById('hbAnalyticsMoveoutsList');
+    if(!list)return;
+    const today=currentPhilippineDate(); // YYYY-MM-DD in Asia/Manila.
+    const cutoff=new Date(Date.parse(`${today}T00:00:00Z`)+30*86400000).toISOString().slice(0,10);
+    const propertyNames=new Map((ownerListings||[]).map(d=>[
+        String(d.id),String(d.title||'Untitled property')
+    ]));
+    const upcoming=tenantRecords.filter(t=>
+        t.status==='Active' &&
+        /^\d{4}-\d{2}-\d{2}$/.test(String(t.planned_end_date||'')) &&
+        t.planned_end_date>=today && t.planned_end_date<=cutoff
+    ).sort((a,b)=>a.planned_end_date.localeCompare(b.planned_end_date) ||
+        String(a.tenant_name||'').localeCompare(String(b.tenant_name||'')));
+    hbAnalyticsSet('hbAnalyticsMoveoutCount',upcoming.length);
+    if(!upcoming.length){
+        list.innerHTML='<p class="hb-moveouts-empty">No scheduled move-outs in the next 30 days.</p>';
+        return;
+    }
+    list.innerHTML=upcoming.map(t=>{
+        const property=propertyNames.get(String(t.listing_id))||'Former / unavailable listing';
+        const room=String(t.room_name||'Room not recorded');
+        const date=hbRentalFormatDate(t.planned_end_date);
+        return `<div class="hb-moveout-row">
+          <div class="hb-moveout-person">
+            <strong>${escHtml(t.tenant_name||'Unnamed tenant')}</strong>
+            <span>${escHtml(property)} · ${escHtml(room)}</span>
+          </div>
+          <div class="hb-moveout-date">
+            <small>Expected</small>
+            <time datetime="${escHtml(t.planned_end_date)}">${escHtml(date)}</time>
+          </div>
+        </div>`;
+    }).join('');
+}
+
 function renderAnalytics() {
     const container=document.getElementById('tabContentAnalytics');
     if(!container)return;
     const period=homeboundAnalyticsMonths();
-    const source=document.getElementById('analyticsSource');
     const heading=document.getElementById('analyticsPeriod');
-    if(heading)heading.textContent=`Prepared ${new Date().toLocaleDateString('en-PH',{year:'numeric',month:'long',day:'numeric'})}` +
-        (period.valid ? ` · ${period.months[0]?.label} – ${period.months.at(-1)?.label}` : ' · Invalid month range');
-    if(source)source.textContent=HomeboundStore.configured
-        ? 'Source: Supabase listings, tenancy records, rent payments, visitation requests and conversations.'
-        : 'Source: Local demonstration data, not historical operating results.';
-    const rows=document.getElementById('analyticsPropertyRows');
+    if(heading){
+        const label = period.mode === 'all' ? 'All data' : period.mode === 'range' ? 'Month range' : 'This month';
+        heading.textContent=`Prepared ${new Intl.DateTimeFormat('en-PH',{timeZone:'Asia/Manila',year:'numeric',month:'long',day:'numeric'}).format(new Date())}`+
+            (period.valid ? ` · ${label}: ${period.months[0]?.label} – ${period.months.at(-1)?.label}` : ' · Invalid month range');
+    }
     const listings=getOwnerListings();
-    const chats=ownerConversations;
+    renderAnalyticsUpcomingMoveouts(listings);
+    const chats=Array.isArray(ownerConversations)?ownerConversations:[];
     const holds=getOwnerHoldList();
+    const payments=getPaymentViewRecords();
+    const allSlots=listings.flatMap(d=>(d.rooms||[]).flatMap(r=>displayBedSlots(r)));
+    const freeSlots=allSlots.filter(b=>b.status==='Available').length;
+    const rows=document.getElementById('analyticsPropertyRows');
+    reportCharts.forEach(c=>{try{c.destroy();}catch(_){}});reportCharts=[];
     if(!period.valid){
-        if(rows) rows.innerHTML='<tr><td colspan="6" class="p-4 text-amber-700">Select a valid month range (From must be before or equal to To).</td></tr>';
-        reportCharts.forEach(c=>c.destroy());reportCharts=[];
+        if(rows)rows.innerHTML='<tr><td colspan="3" class="p-4 text-amber-700">Select a valid month range.</td></tr>';
+        ['hbAnalyticsInquiriesTotal','hbAnalyticsPaidTotal'].forEach(id=>hbAnalyticsSet(id,'—'));
         return;
     }
-    const inPeriod=date=>{const month=String(date||'').slice(0,7);return Boolean(month && month>=period.start && month<=period.end);};
+    const inPeriod=value=>{const month=hbAnalyticsMonthOf(value);return Boolean(month&&month>=period.start&&month<=period.end);};
+    // One conversation represents one inquiry; conversation creation time is
+    // preferred. Older inbox rows without creation time use last activity.
     const datedChats=chats.filter(c=>inPeriod(c.created_at||c.createdAt||c.updated_at||c.updatedAt));
+    const updatedFallback=datedChats.filter(c=>!c.created_at&&!c.createdAt).length;
     const datedHolds=holds.filter(h=>inPeriod(h.created_at||h.timestamp||h.visit_date||h.visitDate));
-    const inquirySeries=period.months.map(m=>datedChats.filter(c=>String(c.created_at||c.createdAt||c.updated_at||c.updatedAt||'').startsWith(m.key)).length);
-    const payments=getPaymentViewRecords();
-    const paid=payments.filter(p=>p.paidAt && inPeriod(p.paidAt));
-    // Income is verified PAID amounts, keyed to the payment's tenancy/listing.
-    const incomeSeries=listings.map(d=>paid.filter(p=>tenantRecords.some(t=>t.id===p.tenantId&&t.listing_id===d.id))
-        .reduce((sum,p)=>sum+Number(p.amount||0),0));
-    const totalBeds=listings.reduce((sum,d)=>sum+d.rooms.reduce((n,r)=>n+displayBedSlots(r).length,0),0);
-    // Snapshot capacity is the current inventory; historical room additions/removals are not recorded.
-    // Use overlapping tenancy days to estimate monthly bed occupancy instead of counting every
-    // tenant that occupied even a single day as a fully occupied month.
-    const occupancySeries=period.months.map(m=>{
-        const [y,mo]=m.key.split('-').map(Number);
-        const days=new Date(y,mo,0).getDate();
-        const first=`${m.key}-01`,last=`${m.key}-${String(days).padStart(2,'0')}`;
-        let occupiedDays=0;
-        for(const t of tenantRecords){
-            if(!t.start_date || !listings.some(d=>d.id===t.listing_id))continue;
-            const final=t.status==='Ended' ? t.end_date : (t.planned_end_date||last);
-            if(!final)continue;
-            const a=t.start_date>first?t.start_date:first;
-            const b=final<last?final:last;
-            if(a>b)continue;
-            occupiedDays += Math.round((Date.parse(`${b}T00:00:00Z`)-Date.parse(`${a}T00:00:00Z`))/86400000)+1;
+    const inquirySeries=period.months.map(m=>datedChats.filter(c=>
+        hbAnalyticsMonthOf(c.created_at||c.createdAt||c.updated_at||c.updatedAt)===m.key).length);
+    const due=payments.filter(p=>inPeriod(p.dueDate));
+    const paid=due.filter(p=>Boolean(p.paidAt));
+    const unpaid=due.filter(p=>!p.paidAt);
+    const paidTotal=paid.reduce((n,p)=>n+Number(p.amount||0),0);
+    const unpaidTotal=unpaid.reduce((n,p)=>n+Number(p.amount||0),0);
+    const dueTotal=paidTotal+unpaidTotal;
+    hbAnalyticsSet('hbAnalyticsInquiriesTotal',String(datedChats.length));
+    const highInquiry=Math.max(0,...inquirySeries);
+    const peakIndex=inquirySeries.findIndex(n=>n===highInquiry);
+    hbAnalyticsSet('hbAnalyticsInquiriesInsight',datedChats.length
+        ? `${highInquiry} in busiest month (${period.months[peakIndex]?.label})${updatedFallback ? ` · ${updatedFallback} dated by last activity` : ''}`
+        : 'No student conversations in these months');
+    const inquiryRows=document.getElementById('hbAnalyticsInquiriesRows');
+    if(inquiryRows){
+        const listingLookup=new Map(listings.map(d=>[String(d.id),String(d.title||'Untitled listing')]));
+        const inquiryBreakdown=[];
+        for(const m of period.months){
+            const byProperty=new Map();
+            for(const c of datedChats){
+                if(hbAnalyticsMonthOf(c.created_at||c.createdAt||c.updated_at||c.updatedAt)!==m.key)continue;
+                const id=String(c.listing_id||c.listingId||'');
+                const name=listingLookup.get(id)||(id?'Former / unavailable listing':'Unlinked inquiry');
+                byProperty.set(name,(byProperty.get(name)||0)+1);
+            }
+            if(!byProperty.size){inquiryBreakdown.push(`<tr><td>${escHtml(m.label)}</td><td>No inquiries recorded</td><td>0</td></tr>`);continue;}
+            for(const [name,count] of [...byProperty].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])))
+                inquiryBreakdown.push(`<tr><td>${escHtml(m.label)}</td><td>${escHtml(name)}</td><td>${count}</td></tr>`);
         }
-        return totalBeds && tenantRecords.length ? Math.round(Math.min(100,occupiedDays/(totalBeds*days)*1000))/10 : null;
-    });
-    if(rows)rows.innerHTML=listings.map(d=>`<tr class="border-b border-slate-100">
-        <td class="p-2 font-semibold">${escHtml(d.title)}</td>
-        <td class="p-2">${d.rooms.length}</td>
-        <td class="p-2">${d.rooms.filter(r=>isRoomAvailable(r.status)).length}</td>
-        <td class="p-2">${escHtml(d.priceRangeStr)}</td>
-        <td class="p-2">${datedChats.filter(c=>(c.listing_id||c.listingId)===d.id).length}</td>
-        <td class="p-2">${datedHolds.filter(h=>(h.listing_id||h.dormId)===d.id).length}</td></tr>`).join('') ||
-        '<tr><td colspan="6" class="p-4 text-slate-400">Add a property to see a performance breakdown.</td></tr>';
-    if(!window.Chart){document.getElementById('analyticsChartNotice')?.classList.remove('hidden');return;}
-    document.getElementById('analyticsChartNotice')?.classList.add('hidden');
-    reportCharts.forEach(c=>c.destroy());reportCharts=[];
-    const create=(id,type,labels,values,label,percent=false)=>{
-        const node=document.getElementById(id);if(!node)return;
-        reportCharts.push(new Chart(node,{type,
-            data:{labels,datasets:[{label,data:values,borderColor:'#15803d',backgroundColor:'#16a34a',borderRadius:type==='bar'?5:0,tension:.3,spanGaps:false}]},
-            options:{responsive:true,maintainAspectRatio:false,animation:false,plugins:{legend:{display:false}},
-                scales:{y:{beginAtZero:true,max:percent?100:undefined,ticks:{callback:percent?(v=>`${v}%`):undefined,precision:percent?undefined:0}}}}}));
+        inquiryRows.innerHTML=inquiryBreakdown.join('');
+    }
+    hbAnalyticsEmpty('hbAnalyticsInquiryEmpty',datedChats.length===0);
+
+    // Compare the same month's payment installments: paid vs not yet paid.
+    // Attribution uses the linked tenancy's listing, never a guessed property.
+    const tenantById=new Map(tenantRecords.map(t=>[String(t.id),t]));
+    const amountsByListing=new Map();
+    let unlinkedPaid=0,unlinkedUnpaid=0;
+    for(const p of due){
+        const tenant=tenantById.get(String(p.tenantId));
+        const key=tenant?.listing_id!=null?String(tenant.listing_id):'';
+        const amount=Number(p.amount||0);
+        const safeAmount=Number.isFinite(amount)&&amount>0?amount:0;
+        const isPaid=Boolean(p.paidAt);
+        if(!key){if(isPaid)unlinkedPaid+=safeAmount;else unlinkedUnpaid+=safeAmount;continue;}
+        const stat=amountsByListing.get(key)||{paid:0,unpaid:0};
+        stat[isPaid?'paid':'unpaid']+=safeAmount;
+        amountsByListing.set(key,stat);
+    }
+    const listedIds=new Set(listings.map(d=>String(d.id)));
+    const unmatched=[...amountsByListing].filter(([key])=>!listedIds.has(key));
+    const otherPaid=unlinkedPaid+unmatched.reduce((n,[,x])=>n+x.paid,0);
+    const otherUnpaid=unlinkedUnpaid+unmatched.reduce((n,[,x])=>n+x.unpaid,0);
+    const rentPropertyRows=listings.map(d=>({name:String(d.title||'Untitled listing'),
+        ...(amountsByListing.get(String(d.id))||{paid:0,unpaid:0})}));
+    if(otherPaid||otherUnpaid)rentPropertyRows.push({name:'Former / unlinked properties',paid:otherPaid,unpaid:otherUnpaid});
+    // The headline is total rent due (paid + unpaid), NOT cash collected.
+    // Detailed meanings and subtotals live in the expandable table below.
+    hbAnalyticsSet('hbAnalyticsPaidTotal',formatPeso(dueTotal));
+    const incomeRows=document.getElementById('hbAnalyticsIncomeRows');
+    if(incomeRows)incomeRows.innerHTML=rentPropertyRows.length?rentPropertyRows.map(d=>
+      `<tr><td>${escHtml(d.name)}</td><td>${escHtml(formatPeso(d.paid))}</td><td>${escHtml(formatPeso(d.unpaid))}</td></tr>`).join(''):
+      '<tr><td colspan="3">No properties or rent installments available.</td></tr>';
+    const incomeFoot=document.getElementById('hbAnalyticsIncomeFoot');
+    if(incomeFoot)incomeFoot.innerHTML=`<tr><td>Total</td><td>${escHtml(formatPeso(paidTotal))}</td><td>${escHtml(formatPeso(unpaidTotal))}</td></tr>`;
+    hbAnalyticsEmpty('hbAnalyticsPaidEmpty',dueTotal===0);
+
+    // Property Performance is a CURRENT snapshot. We do not invent historic occupancy.
+    let occupiedNow=0;
+    if(rows)rows.innerHTML=listings.length?listings.map(d=>{
+        const beds=(d.rooms||[]).flatMap(r=>displayBedSlots(r));
+        const occupied=beds.filter(b=>b.status==='Occupied').length;
+        occupiedNow+=occupied;
+        const pct=beds.length?Math.round(occupied/beds.length*100):0;
+        return `<tr>
+            <td class="font-semibold text-slate-900">${escHtml(d.title||'Untitled listing')}</td>
+            <td><strong>${occupied} / ${beds.length}</strong><div class="hb-perf-meter" role="progressbar" aria-label="${escHtml(d.title||'Property')} occupied beds" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div></td>
+            <td>${escHtml(d.priceRangeStr||'Not recorded')}</td>
+        </tr>`;
+    }).join(''):'<tr><td colspan="3" class="p-4 text-slate-500">No properties have been added yet.</td></tr>';
+    hbAnalyticsSet('hbAnalyticsPropertySummary',listings.length
+        ? `${listings.length} propert${listings.length===1?'y':'ies'} · ${occupiedNow} / ${allSlots.length} occupied beds today`
+        : 'Add properties to see current bed occupancy and advertised rents.');
+
+    const notice=document.getElementById('analyticsChartNotice');
+    if(!window.Chart){notice?.classList.remove('hidden');return;}
+    notice?.classList.add('hidden');
+    const commonOptions={responsive:true,maintainAspectRatio:false,animation:false,interaction:{mode:'index',intersect:false}};
+    const bar=(id,labels,values,text,color,isCurrency=false,horizontal=false)=>{
+        const element=document.getElementById(id);
+        if(!element)return;
+        const data={labels,datasets:[{label:text,data:values,backgroundColor:color,borderRadius:5,maxBarThickness:38}]};
+        const chart=new Chart(element,{type:'bar',data,options:{...commonOptions,indexAxis:horizontal?'y':'x',
+          plugins:{legend:{display:false},tooltip:{callbacks:{label:ctx=>`${text}: ${isCurrency?formatPeso(ctx.parsed[horizontal?'x':'y']):ctx.parsed[horizontal?'x':'y']}`}}},
+          scales:horizontal?{
+            x:{beginAtZero:true,ticks:{callback:isCurrency?hbAnalyticsMoneyAxis:undefined,precision:isCurrency?undefined:0}},
+            y:{ticks:{autoSkip:false,font:{size:10}}}
+          }:{
+            y:{beginAtZero:true,ticks:{callback:isCurrency?hbAnalyticsMoneyAxis:undefined,precision:isCurrency?undefined:0}},
+            x:{ticks:{autoSkip:true,maxTicksLimit:8,maxRotation:0,font:{size:10}}}
+          }}});
+        reportCharts.push(chart);
     };
-    create('chartSeasonalInflux','bar',period.months.map(m=>m.label),inquirySeries,'Student inquiries');
-    create('chartIncomePerProperty','bar',listings.map(d=>d.title),incomeSeries,'Paid income (₱)');
-    create('chartMonthlyOccupancy','line',period.months.map(m=>m.label),occupancySeries,'Estimated occupancy (%)',true);
+    bar('chartSeasonalInflux',period.months.map(m=>m.label),inquirySeries,'Conversations','#16a34a');
+    // Paid and unpaid installments grouped by property for this reporting month/range.
+    // All property values remain visible in the table directly below the chart.
+    const ranking=[...rentPropertyRows].sort((a,b)=>(b.paid+b.unpaid)-(a.paid+a.unpaid)||a.name.localeCompare(b.name)).slice(0,12);
+    const incomeBox=document.getElementById('chartIncomePerProperty')?.parentElement;
+    if(incomeBox)incomeBox.style.height=`${Math.min(440,Math.max(180,ranking.length*34+40))}px`;
+    const incomeNode=document.getElementById('chartIncomePerProperty');
+    if(incomeNode){
+        reportCharts.push(new Chart(incomeNode,{
+            type:'bar',
+            data:{labels:ranking.map(r=>r.name.length>28?r.name.slice(0,26)+'…':r.name),datasets:[
+                {label:'Paid',data:ranking.map(r=>r.paid),backgroundColor:'#16a34a',borderRadius:3,maxBarThickness:26},
+                {label:'Unpaid',data:ranking.map(r=>r.unpaid),backgroundColor:'#f59e0b',borderRadius:3,maxBarThickness:26}
+            ]},
+            options:{...commonOptions,indexAxis:'y',plugins:{legend:{display:false},
+                tooltip:{callbacks:{label:ctx=>`${ctx.dataset.label}: ${formatPeso(ctx.parsed.x)}`}}},
+                scales:{x:{stacked:true,beginAtZero:true,ticks:{callback:hbAnalyticsMoneyAxis}},
+                    y:{stacked:true,ticks:{autoSkip:false,font:{size:10}}}}}
+        }));
+    }
 }
 
 /* ==========================================================================

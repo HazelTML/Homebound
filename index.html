@@ -115,6 +115,459 @@
 @media (max-width:1080px) {#tabContentReservations .hb-resv-grid {grid-template-columns:repeat(2,minmax(0,1fr));}}
 @media (max-width:720px) {#tabContentReservations .hb-resv-grid {grid-template-columns:1fr;}#tabContentReservations .hb-resv-section {padding:14px;}#tabContentReservations .hb-resv-head-note {display:none;}}
 
+
+/* HOMEBOUND landlord: three student-style tenant cards + self-contained rent details dialog. */
+#tabContentPayments { container-type: inline-size; }
+#tabContentPayments .hb-tenant-cards { display:grid; grid-template-columns:repeat(3,minmax(0,1fr));gap:15px;align-items:stretch;min-width:0; }
+@container (max-width:840px) {#tabContentPayments .hb-tenant-cards {grid-template-columns:repeat(2,minmax(0,1fr));}}
+@container (max-width:530px) {#tabContentPayments .hb-tenant-cards {grid-template-columns:minmax(0,1fr);}}
+#tabContentPayments .hb-tenant-card { min-width:0;display:flex;flex-direction:column;height:100%;background:#fff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;box-shadow:0 2px 10px rgba(15,23,42,.05);transition:box-shadow .2s,border-color .2s; }
+#tabContentPayments .hb-tenant-card:hover {border-color:#a7d7ba;box-shadow:0 9px 25px rgba(15,23,42,.10);}
+#tabContentPayments .hb-tenant-photo {height:139px;min-height:139px;position:relative;overflow:hidden;background:#f1f5f9;}
+#tabContentPayments .hb-tenant-photo img {height:100%;width:100%;object-fit:cover;transition:transform .25s ease;}
+#tabContentPayments .hb-tenant-card:hover .hb-tenant-photo img {transform:scale(1.035);}
+#tabContentPayments .hb-tenant-photo-label {position:absolute;left:12px;top:12px;display:flex;flex-direction:column;align-items:flex-start;gap:6px;max-width:calc(100% - 24px);}
+#tabContentPayments .hb-tenant-badge {display:inline-flex;width:fit-content;max-width:100%;align-items:center;gap:5px;padding:5px 10px;border-radius:9px;font-size:10px;line-height:1.25;font-weight:800;white-space:nowrap;box-shadow:0 1px 5px rgba(0,0,0,.12);}
+#tabContentPayments .hb-tenant-badge.is-room {background:rgba(15,23,42,.84);color:#fff;}
+#tabContentPayments .hb-tenant-badge.is-active {background:#16a34a;color:#fff;}
+#tabContentPayments .hb-tenant-badge.is-ended {background:#475569;color:#fff;}
+#tabContentPayments .hb-tenant-card-main {padding:17px;display:flex;flex-direction:column;gap:11px;flex:1;min-width:0;}
+#tabContentPayments .hb-tenant-card-name {font-size:15px;font-weight:800;line-height:1.35;color:#0f172a;overflow-wrap:anywhere;}
+#tabContentPayments .hb-tenant-card-name button {text-align:left;}
+#tabContentPayments .hb-tenant-card-name button:hover {color:#15803d;text-decoration:underline;}
+#tabContentPayments .hb-tenant-card-property {color:#15803d;font-size:11px;font-weight:750;line-height:1.45;overflow-wrap:anywhere;}
+#tabContentPayments .hb-tenant-card-meta {color:#64748b;font-size:11px;line-height:1.45;overflow-wrap:anywhere;}
+#tabContentPayments .hb-tenant-card-stats {display:grid;grid-template-columns:1fr 1fr;gap:10px;padding-top:9px;border-top:1px solid #edf2f7;}
+#tabContentPayments .hb-tenant-card-stats small {display:block;font-size:10px;color:#94a3b8;font-weight:700;margin-bottom:3px;}
+#tabContentPayments .hb-tenant-card-stats strong {display:block;font-size:12px;color:#0f172a;font-weight:800;overflow-wrap:anywhere;}
+#tabContentPayments .hb-tenant-card-stats strong.is-overdue {color:#be123c;}
+#tabContentPayments .hb-tenant-card-footer {display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin-top:auto;padding-top:12px;border-top:1px solid #edf2f7;}
+#tabContentPayments .hb-tenant-card-price small {display:block;color:#94a3b8;text-transform:uppercase;letter-spacing:.06em;font-size:10px;font-weight:750;}
+#tabContentPayments .hb-tenant-card-price strong {display:block;margin-top:4px;color:#0f172a;font-size:15px;font-weight:850;}
+#tabContentPayments .hb-tenant-view-btn {width:39px;height:39px;display:grid;place-items:center;flex:none;background:#16a34a;color:#fff;border-radius:11px;box-shadow:0 3px 10px rgba(22,163,74,.18);}
+#tabContentPayments .hb-tenant-view-btn:hover {background:#15803d;}
+#tabContentPayments .hb-tenant-view-btn:focus-visible {outline:3px solid #86efac;outline-offset:3px;}
+#tabContentPayments .hb-tenant-empty {grid-column:1/-1;text-align:center;border:1px dashed #cbd5e1;background:#f8fafc;padding:25px 14px;border-radius:14px;color:#64748b;font-size:12px;}
+#hbTenantRentModal[hidden] {display:none!important;}
+#hbTenantRentModal {position:fixed;inset:0;z-index:8000;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(15,23,42,.65);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);}
+#hbTenantRentModal .hb-tenant-modal-frame {display:flex;flex-direction:column;width:min(100%,930px);height:auto;max-height:min(91vh,800px);background:#fff;border-radius:18px;overflow:hidden;box-shadow:0 20px 70px rgba(15,23,42,.38);}
+#hbTenantRentModal .hb-tenant-modal-header {display:flex;align-items:flex-start;justify-content:space-between;gap:12px;background:#0f172a;color:#fff;padding:20px 24px;flex:0 0 auto;}
+#hbTenantRentModal .hb-tenant-modal-heading {min-width:0;}
+#hbTenantRentModal .hb-tenant-modal-eyebrow {font-size:10px;font-weight:750;letter-spacing:.09em;color:#a7f3d0;margin-bottom:7px;}
+#hbTenantRentModal h2 {font-size:19px;font-weight:850;line-height:1.35;overflow-wrap:anywhere;}
+#hbTenantRentModal .hb-tenant-modal-heading p {font-size:12px;color:#cbd5e1;margin-top:5px;overflow-wrap:anywhere;}
+#hbTenantRentModal .hb-tenant-modal-close {display:grid;place-items:center;flex:none;width:37px;height:37px;border:1px solid #64748b;border-radius:10px;color:#fff;background:transparent;}
+#hbTenantRentModal .hb-tenant-modal-close:hover {background:#334155;}
+#hbTenantRentModal .hb-tenant-modal-body {padding:20px 24px;overflow:auto;min-height:0;flex:1;}
+#hbTenantRentModal .hb-tenant-metrics {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;}
+#hbTenantRentModal .hb-tenant-metric {padding:13px;border:1px solid #e2e8f0;background:#f8fafc;border-radius:12px;min-width:0;}
+#hbTenantRentModal .hb-tenant-metric small {display:block;color:#64748b;font-size:11px;margin-bottom:5px;}
+#hbTenantRentModal .hb-tenant-metric strong {display:block;color:#0f172a;font-size:15px;font-weight:800;overflow-wrap:anywhere;}
+#hbTenantRentModal .hb-tenant-block {margin-top:18px;padding:17px;border:1px solid #e2e8f0;border-radius:14px;}
+#hbTenantRentModal .hb-tenant-block-head {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:13px;}
+#hbTenantRentModal .hb-tenant-block h3 {font-size:13px;color:#0f172a;font-weight:850;}
+#hbTenantRentModal .hb-tenant-details-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px;}
+#hbTenantRentModal .hb-tenant-detail-pair small {display:block;margin-bottom:4px;font-size:10px;color:#64748b;font-weight:700;}
+#hbTenantRentModal .hb-tenant-detail-pair span {font-size:12px;color:#1e293b;font-weight:650;overflow-wrap:anywhere;}
+#hbTenantRentModal .hb-tenant-dues-table {width:100%;border-collapse:collapse;font-size:12px;}
+#hbTenantRentModal .hb-tenant-dues-table th {padding:10px 8px;text-align:left;border-bottom:1px solid #e2e8f0;color:#64748b;font-size:10px;text-transform:uppercase;letter-spacing:.035em;white-space:nowrap;}
+#hbTenantRentModal .hb-tenant-dues-table td {padding:10px 8px;border-bottom:1px solid #f1f5f9;color:#334155;}
+#hbTenantRentModal .hb-tenant-dues-table td:last-child,#hbTenantRentModal .hb-tenant-dues-table th:last-child {text-align:right;}
+#hbTenantRentModal .hb-tenant-modal-footer {display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid #e2e8f0;padding:13px 23px;background:#f8fafc;flex:0 0 auto;}
+#hbTenantRentModal .hb-tenant-modal-footer span {color:#64748b;font-size:10px;line-height:1.5;}
+#hbTenantRentModal .hb-tenant-modal-done {border:1px solid #cbd5e1;border-radius:9px;background:white;color:#334155;padding:9px 17px;font-size:12px;font-weight:800;flex:0 0 auto;}
+#hbTenantRentModal .hb-tenant-modal-done:hover {background:#f1f5f9;}
+#hbTenantRentModal button:focus-visible {outline:2px solid #16a34a;outline-offset:2px;}
+@media(max-width:650px) {#hbTenantRentModal {padding:8px;}#hbTenantRentModal .hb-tenant-modal-frame {max-height:95vh;}#hbTenantRentModal .hb-tenant-modal-header,#hbTenantRentModal .hb-tenant-modal-body {padding:16px;}#hbTenantRentModal .hb-tenant-metrics {grid-template-columns:1fr;}#hbTenantRentModal .hb-tenant-details-grid {grid-template-columns:repeat(2,minmax(0,1fr));}#hbTenantRentModal .hb-tenant-modal-footer {padding:12px 16px;}}
+
+
+
+/* Tenant search first, aligned left; neutral styling in both current and archive views. */
+#tabContentPayments .hb-tenant-search-filters {
+    display:flex;justify-content:flex-start;align-items:center;flex-wrap:wrap;
+    width:100%;gap:12px;padding:0;border:0;border-radius:0;background:transparent;
+}
+#tabContentPayments .hb-tenant-search-field {
+    display:flex;align-items:center;gap:10px;box-sizing:border-box;
+    margin:0;padding:0 13px;min-height:42px;min-width:220px;width:100%;
+    flex:0 1 360px;max-width:360px;border:1px solid #cbd5e1;
+    border-radius:10px;background:#fff;color:#64748b;
+}
+#tabContentPayments .hb-tenant-search-field:focus-within {
+    border-color:#64748b;box-shadow:0 0 0 2px rgba(100,116,139,.13);
+}
+#tabContentPayments .hb-tenant-search-field input {
+    display:block;width:100%;min-width:0;height:40px;margin:0;padding:0;
+    border:0;outline:0;box-shadow:none;background:transparent;
+    color:#0f172a;font-size:12px;font-weight:500;
+}
+#tabContentPayments .hb-tenant-search-field input::placeholder {color:#94a3b8;}
+#tabContentPayments .hb-tenant-payment-filter {
+    display:inline-flex;align-items:center;gap:8px;margin:0;
+    white-space:nowrap;color:#334155;
+}
+#tabContentPayments .hb-tenant-payment-filter select {
+    margin:0;min-height:42px;padding:0 28px 0 11px;
+    border:1px solid #cbd5e1;border-radius:10px;background-color:#fff;
+    color:#334155;font-size:12px;
+}
+#tabContentPayments .hb-tenant-search-filters.is-archive .hb-tenant-payment-filter {display:none;}
+@media(max-width:650px){
+    #tabContentPayments .hb-tenant-search-field {
+        min-width:0;max-width:none;flex:1 1 100%;
+    }
+}
+
+/* Tenant Archive folder in the upper-right of the Tenants & Rent workspace. */
+#tabContentPayments .hb-tenant-workspace-toolbar {display:flex;flex-direction:column;gap:12px;}
+#tabContentPayments .hb-tenant-toolbar-header {display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;}
+#tabContentPayments .hb-tenant-archive-folder {display:inline-flex;align-items:center;justify-content:center;gap:8px;flex:0 0 auto;min-height:38px;padding:8px 13px;border-radius:10px;border:1px solid #cbd5e1;background:white;color:#0f172a;font-size:12px;font-weight:800;white-space:nowrap;}
+#tabContentPayments .hb-tenant-archive-folder:hover {background:#f0fdf4;border-color:#86efac;color:#166534;}
+#tabContentPayments .hb-tenant-archive-folder[aria-pressed="true"] {background:#f0fdf4;border-color:#86efac;color:#166534;}
+#tabContentPayments .hb-tenant-archive-folder:focus-visible {outline:2px solid #16a34a;outline-offset:2px;}
+#tabContentPayments .hb-tenant-card-actions {display:flex;align-items:center;gap:6px;flex:none;}
+#tabContentPayments .hb-tenant-archive-icon {display:grid;place-items:center;flex:0 0 36px;width:36px;height:36px;border-radius:10px;border:1px solid #cbd5e1;background:#fff;color:#475569;}
+#tabContentPayments .hb-tenant-archive-icon:hover {border-color:#16a34a;color:#166534;background:#f0fdf4;}
+#tabContentPayments .hb-tenant-archive-icon:focus-visible {outline:2px solid #16a34a;outline-offset:2px;}
+/* Tenant cards: compact QR beside rent and due details, with responsive three-column layout. */
+#tabContentPayments .hb-tenant-cards {grid-template-columns:repeat(3,minmax(0,1fr));gap:15px;align-items:stretch;}
+#tabContentPayments .hb-tenant-card {min-height:300px;border-radius:17px;box-sizing:border-box;}
+#tabContentPayments .hb-tenant-card h4,#tabContentPayments .hb-tenant-card p {margin:0;}
+#tabContentPayments .hb-tenant-card-main {padding:16px;gap:9px;}
+#tabContentPayments .hb-tenant-card-heading {display:flex;justify-content:space-between;align-items:flex-start;gap:10px;min-width:0;}
+#tabContentPayments .hb-tenant-card-name {font-size:15px;line-height:1.4;min-width:0;overflow-wrap:anywhere;}
+#tabContentPayments .hb-tenant-view-btn {width:36px;height:36px;border-radius:10px;align-self:flex-start;}
+#tabContentPayments .hb-tenant-card-line {display:flex;align-items:flex-start;gap:8px;font-size:11px;line-height:1.45;color:#475569;min-width:0;}
+#tabContentPayments .hb-tenant-card-line i {flex:0 0 14px;color:#16a34a;margin-top:2px;text-align:center;}
+#tabContentPayments .hb-tenant-card-line span {min-width:0;overflow-wrap:anywhere;}
+#tabContentPayments .hb-tenant-finance-row {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px;min-width:0;margin-top:auto;padding-top:12px;border-top:1px solid #e2e8f0;}
+#tabContentPayments .hb-tenant-summary {display:flex;flex-direction:column;gap:8px;min-width:0;}
+#tabContentPayments .hb-tenant-summary-item {min-width:0;}
+#tabContentPayments .hb-tenant-summary-item small {display:block;font-size:10px;line-height:1.25;color:#64748b;font-weight:700;}
+#tabContentPayments .hb-tenant-summary-item strong {display:block;font-size:12px;line-height:1.35;color:#0f172a;font-weight:800;overflow-wrap:anywhere;margin-top:2px;}
+#tabContentPayments .hb-tenant-summary-item.is-rent strong {font-size:15px;color:#15803d;}
+#tabContentPayments .hb-tenant-summary-item.is-overdue strong {color:#be123c;}
+#tabContentPayments .hb-tenant-qr-frame {width:clamp(132px,14cqw,150px);height:auto;aspect-ratio:1;display:grid;place-items:center;border:1px solid #dbe4ed;background:#fff;border-radius:11px;padding:5px;overflow:hidden;flex:none;box-sizing:border-box;}
+#tabContentPayments .hb-tenant-qr-frame svg {display:block;width:100%;height:100%;object-fit:contain;}
+#tabContentPayments .hb-tenant-qr-error {font-size:10px;text-align:center;color:#9f1239;line-height:1.45;padding:4px;}
+@container (max-width:840px) {#tabContentPayments .hb-tenant-cards {grid-template-columns:repeat(2,minmax(0,1fr));}}
+@container (max-width:530px) {#tabContentPayments .hb-tenant-cards {grid-template-columns:minmax(0,1fr);}#tabContentPayments .hb-tenant-card {min-height:0;}}
+/* Independent, keyboard-accessible expandable sections inside landlord details popup. */
+#hbTenantRentModal details.hb-tenant-block {padding:0;overflow:hidden;}
+#hbTenantRentModal details.hb-tenant-block > summary {list-style:none;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:15px 17px;}
+#hbTenantRentModal details.hb-tenant-block > summary::-webkit-details-marker {display:none;}
+#hbTenantRentModal details.hb-tenant-block > summary:focus-visible {outline:2px solid #16a34a;outline-offset:-3px;}
+#hbTenantRentModal .hb-tenant-toggle-meta {display:flex;gap:9px;align-items:center;flex-wrap:wrap;min-width:0;}
+#hbTenantRentModal .hb-tenant-toggle-meta > span {font-size:11px;color:#64748b;}
+#hbTenantRentModal .hb-tenant-chevron {font-size:11px;color:#64748b;transition:transform .2s ease;}
+#hbTenantRentModal details[open] .hb-tenant-chevron {transform:rotate(180deg);}
+#hbTenantRentModal .hb-tenant-collapsible-content {padding:15px 17px 17px;border-top:1px solid #e2e8f0;}
+#hbTenantRentModal .hb-tenant-modal-footer {justify-content:center;}
+/* Read-only QR rental information route. It has no owner actions. */
+#hbRentalQrViewer[hidden] {display:none!important;}
+#hbRentalQrViewer {position:fixed;inset:0;z-index:12000;overflow-y:auto;background:#f1f5f9;padding:22px 14px;color:#0f172a;}
+#hbRentalQrViewer .hb-qr-view-shell {width:min(100%,810px);margin:18px auto 50px;background:#fff;border:1px solid #e2e8f0;border-radius:20px;box-shadow:0 12px 40px rgba(15,23,42,.10);overflow:hidden;}
+#hbRentalQrViewer .hb-qr-view-header {padding:22px 26px;background:#0f172a;color:#fff;display:flex;justify-content:space-between;align-items:center;gap:15px;}
+#hbRentalQrViewer .hb-qr-view-header h1 {font-size:19px;font-weight:850;}
+#hbRentalQrViewer .hb-qr-view-header p {font-size:11px;color:#cbd5e1;margin-top:5px;}
+#hbRentalQrViewer .hb-qr-exit {border:1px solid #94a3b8;padding:8px 14px;border-radius:9px;color:#fff;white-space:nowrap;font-weight:700;font-size:12px;}
+#hbRentalQrViewer .hb-qr-view-body {padding:24px;}
+#hbRentalQrViewer .hb-qr-view-body h2 {font-size:18px;font-weight:850;margin-bottom:5px;overflow-wrap:anywhere;}
+#hbRentalQrViewer .hb-qr-view-body h3 {font-size:14px;font-weight:800;margin:24px 0 8px;}
+#hbRentalQrViewer .hb-qr-summary {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:18px 0;}
+#hbRentalQrViewer .hb-qr-pair {background:#f8fafc;border:1px solid #e2e8f0;border-radius:11px;padding:12px;min-width:0;}
+#hbRentalQrViewer .hb-qr-pair small {display:block;color:#64748b;font-size:11px;margin-bottom:6px;}
+#hbRentalQrViewer .hb-qr-pair strong {font-size:13px;overflow-wrap:anywhere;display:block;}
+#hbRentalQrViewer table {border-collapse:collapse;width:100%;font-size:12px;}
+#hbRentalQrViewer th,#hbRentalQrViewer td {border-bottom:1px solid #e2e8f0;text-align:left;padding:10px 8px;}
+#hbRentalQrViewer th {font-size:10px;text-transform:uppercase;color:#64748b;}
+@media(max-width:540px){#hbRentalQrViewer .hb-qr-summary {grid-template-columns:1fr;}#hbRentalQrViewer .hb-qr-view-body{padding:16px;}#hbRentalQrViewer .hb-qr-view-header{padding:16px;}}
+
+</style>
+
+<style id="hbTenantEditStyles">
+/* Landlord-only inline tenancy editor within the existing collapsible popup. */
+/* Position the icon in the upper-right corner of expanded tenancy fields. */
+#hbTenantRentModal .hb-tenant-heading-inline {display:inline-flex;align-items:center;gap:8px;min-width:0;}
+#hbTenantRentModal .hb-tenant-heading-inline h3 {margin:0;}
+#hbTenantRentModal .hb-tenant-edit-trigger {display:inline-grid;place-items:center;flex:0 0 29px;width:29px;height:29px;padding:0;border:1px solid #bbf7d0;border-radius:8px;background:#f0fdf4;color:#166534;font-size:13px;cursor:pointer;transition:background .15s,border-color .15s;}
+#hbTenantRentModal .hb-tenant-edit-trigger:hover {background:#dcfce7;border-color:#86efac;}
+#hbTenantRentModal .hb-tenant-edit-trigger:focus-visible {outline:2px solid #15803d;outline-offset:2px;}
+/* Pencil sits at the upper-right of the expanded tenancy details, not in the heading. */
+#hbTenantRentModal .hb-tenant-info-content {position:relative;}
+#hbTenantRentModal .hb-tenant-info-content .hb-tenant-edit-trigger {
+    position:absolute;top:10px;right:15px;z-index:1;
+}
+#hbTenantRentModal .hb-tenant-info-content.has-tenant-edit .hb-tenant-details-grid {
+    padding-right:42px;box-sizing:border-box;
+}
+
+#hbTenantRentModal .hb-tenant-edit-form {display:flex;flex-direction:column;gap:13px;}
+#hbTenantRentModal .hb-tenant-edit-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 14px;}
+#hbTenantRentModal .hb-tenant-edit-grid label {display:flex;flex-direction:column;gap:6px;min-width:0;font-weight:750;font-size:12px;color:#334155;}
+#hbTenantRentModal .hb-tenant-edit-grid label > span[aria-hidden] {color:#dc2626;display:inline;}
+#hbTenantRentModal .hb-tenant-edit-grid .input-editor {width:100%;box-sizing:border-box;font-weight:500;min-height:40px;}
+#hbTenantRentModal .hb-tenant-edit-optional {font-weight:500;color:#64748b;font-size:11px;}
+#hbTenantRentModal .hb-tenant-edit-note {background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;color:#475569;font-size:11px;line-height:1.55;padding:10px 12px;}
+#hbTenantRentModal .hb-tenant-edit-actions {display:flex;justify-content:flex-end;flex-wrap:wrap;gap:9px;}
+#hbTenantRentModal .hb-tenant-edit-cancel,#hbTenantRentModal .hb-tenant-edit-save {border-radius:9px;padding:9px 14px;font-size:12px;font-weight:800;}
+#hbTenantRentModal .hb-tenant-edit-cancel {background:#fff;border:1px solid #cbd5e1;color:#334155;}
+#hbTenantRentModal .hb-tenant-edit-save {background:#16a34a;color:#fff;border:1px solid #15803d;display:inline-flex;align-items:center;gap:7px;}
+#hbTenantRentModal .hb-tenant-edit-save:disabled {opacity:.65;cursor:wait;}
+@media(max-width:600px) {#hbTenantRentModal .hb-tenant-edit-grid {grid-template-columns:minmax(0,1fr);}}
+</style>
+<style>
+
+/* HOMEBOUND Analytics: scoped report visuals, labels and readable data tables. */
+#tabContentAnalytics .hb-analytics-explain{display:flex;align-items:flex-start;gap:10px;padding:13px 15px;border:1px solid #dbeafe;border-radius:12px;background:#f8fafc;color:#334155;font-size:12px;line-height:1.7;}
+#tabContentAnalytics .hb-analytics-explain i{margin-top:4px;color:#1d4ed8;}
+#tabContentAnalytics .hb-analytics-tool-btn{min-height:36px;display:inline-flex;gap:7px;align-items:center;justify-content:center;border:1px solid #cbd5e1;border-radius:9px;background:#fff;color:#334155;padding:0 12px;font-size:12px;font-weight:700;}
+#tabContentAnalytics .hb-analytics-tool-btn:hover{background:#f1f5f9;}
+#tabContentAnalytics .hb-analytics-tool-btn:focus-visible{outline:2px solid #0f766e;outline-offset:2px;}
+#tabContentAnalytics .hb-analytics-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;}
+#tabContentAnalytics .hb-analytics-kpi{padding:15px;border:1px solid #e2e8f0;border-radius:14px;background:#fff;display:flex;flex-direction:column;gap:4px;min-width:0;box-shadow:0 1px 3px rgba(15,23,42,.04);}
+#tabContentAnalytics .hb-analytics-kpi span{color:#475569;font-size:11px;font-weight:750;}
+#tabContentAnalytics .hb-analytics-kpi strong{color:#0f172a;font-size:clamp(18px,2vw,26px);line-height:1.3;font-weight:850;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;}
+#tabContentAnalytics .hb-analytics-kpi small{color:#64748b;font-size:10px;line-height:1.6;}
+#tabContentAnalytics .hb-analytics-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:stretch;}
+#tabContentAnalytics .hb-analytics-panel{padding:18px;border:1px solid #e2e8f0;border-radius:16px;background:#fff;min-width:0;box-shadow:0 2px 7px rgba(15,23,42,.04);}
+#tabContentAnalytics .hb-analytics-title{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;}
+#tabContentAnalytics .hb-analytics-title h4{margin:0;font-size:14px;line-height:1.5;font-weight:800;color:#0f172a;}
+#tabContentAnalytics .hb-analytics-title p{margin:5px 0 0;font-size:11px;line-height:1.65;color:#64748b;max-width:58ch;}
+#tabContentAnalytics .hb-analytics-title>i{display:grid;place-items:center;flex:none;color:#15803d;background:#f0fdf4;border:1px solid #dcfce7;width:35px;height:35px;border-radius:10px;font-size:14px;}
+#tabContentAnalytics .hb-analytics-highlight{margin-top:14px;display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;}
+#tabContentAnalytics .hb-analytics-highlight strong{font-size:22px;line-height:1.25;color:#0f172a;font-weight:850;font-variant-numeric:tabular-nums;}
+#tabContentAnalytics .hb-analytics-highlight span{font-size:11px;color:#64748b;line-height:1.5;}
+#tabContentAnalytics .hb-analytics-chart{position:relative;margin-top:12px;height:245px;min-width:0;}
+#tabContentAnalytics .hb-analytics-chart canvas{max-width:100%;}
+#tabContentAnalytics .hb-analytics-empty{position:absolute;inset:0;display:flex;justify-content:center;align-items:center;text-align:center;padding:25px;border:1px dashed #cbd5e1;background:rgba(248,250,252,.94);border-radius:11px;color:#64748b;font-size:12px;line-height:1.6;z-index:1;}
+#tabContentAnalytics .hb-analytics-empty.hidden{display:none;}
+#tabContentAnalytics .hb-analytics-two-values{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:16px;}
+#tabContentAnalytics .hb-analytics-two-values>div{background:#f8fafc;border:1px solid #e2e8f0;border-radius:11px;padding:11px;min-width:0;}
+#tabContentAnalytics .hb-analytics-two-values small{display:block;color:#64748b;font-size:10px;line-height:1.5;}
+#tabContentAnalytics .hb-analytics-two-values strong{display:block;color:#0f172a;margin-top:5px;font-size:17px;font-weight:800;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;}
+#tabContentAnalytics .hb-analytics-breakdown{margin-top:16px;border:1px solid #e2e8f0;border-radius:11px;overflow:hidden;}
+#tabContentAnalytics .hb-analytics-breakdown summary{cursor:pointer;padding:11px 13px;background:#f8fafc;color:#334155;font-size:11px;font-weight:750;}
+#tabContentAnalytics .hb-analytics-breakdown[open] summary{border-bottom:1px solid #e2e8f0;}
+#tabContentAnalytics .hb-analytics-breakdown summary:focus-visible{outline:2px solid #15803d;outline-offset:-3px;}
+#tabContentAnalytics .hb-analytics-breakdown .overflow-x-auto{max-height:330px;overflow:auto;}
+#tabContentAnalytics .hb-analytics-legend{display:flex;align-items:center;gap:16px;margin-top:8px;color:#475569;font-size:11px;font-weight:700;}
+#tabContentAnalytics .hb-analytics-legend span{display:inline-flex;align-items:center;gap:6px;}
+#tabContentAnalytics .hb-legend-dot{display:inline-block;width:10px;height:10px;border-radius:3px;}
+#tabContentAnalytics .hb-legend-paid{background:#16a34a;}
+#tabContentAnalytics .hb-legend-unpaid{background:#f59e0b;}
+#tabContentAnalytics .hb-analytics-compact-table{width:100%;border-collapse:collapse;text-align:left;font-size:11px;}
+#tabContentAnalytics .hb-analytics-compact-table th{padding:10px 9px;background:#f8fafc;color:#475569;font-weight:750;}
+#tabContentAnalytics .hb-analytics-compact-table td{padding:10px 9px;border-top:1px solid #e2e8f0;color:#334155;font-variant-numeric:tabular-nums;}
+#tabContentAnalytics .hb-analytics-compact-table th:not(:first-child),#tabContentAnalytics .hb-analytics-compact-table td:not(:first-child){text-align:right;}
+#tabContentAnalytics .hb-analytics-performance th:nth-child(2),#tabContentAnalytics .hb-analytics-performance td:nth-child(2){min-width:118px;}
+#tabContentAnalytics .hb-analytics-performance th:nth-child(3),#tabContentAnalytics .hb-analytics-performance td:nth-child(3){min-width:118px;}
+#tabContentAnalytics .hb-analytics-performance td:first-child{overflow-wrap:anywhere;min-width:110px;}
+#tabContentAnalytics .hb-analytics-table-wrap{max-height:370px;overflow:auto;}
+
+#tabContentAnalytics .hb-analytics-breakdown p{padding:0 12px;}
+#tabContentAnalytics .hb-analytics-breakdown table{width:100%;border-collapse:collapse;font-size:11px;text-align:left;}
+#tabContentAnalytics .hb-analytics-breakdown th{background:#f8fafc;color:#475569;padding:10px;white-space:nowrap;font-weight:750;}
+#tabContentAnalytics .hb-analytics-breakdown td{padding:10px;color:#334155;border-top:1px solid #f1f5f9;white-space:nowrap;font-variant-numeric:tabular-nums;}
+#tabContentAnalytics .hb-analytics-clarifier,#tabContentAnalytics .hb-analytics-footer-note,#tabContentAnalytics .hb-analytics-property-note{font-size:11px;line-height:1.65;color:#64748b;margin-top:12px;}
+#tabContentAnalytics .hb-analytics-table-wrap{overflow:auto;max-width:100%;margin-top:13px;border:1px solid #e2e8f0;border-radius:11px;}
+#tabContentAnalytics .hb-analytics-performance{width:100%;min-width:0;border-collapse:collapse;text-align:left;font-size:11px;table-layout:auto;}
+#tabContentAnalytics .hb-analytics-performance th{position:sticky;top:0;background:#f1f5f9;padding:11px;color:#475569;font-size:10px;white-space:nowrap;font-weight:800;z-index:1;}
+#tabContentAnalytics .hb-analytics-performance td{padding:11px;border-top:1px solid #e2e8f0;color:#334155;font-variant-numeric:tabular-nums;vertical-align:middle;}
+#tabContentAnalytics .hb-analytics-performance tr:nth-child(even){background:#fbfdff;}
+#tabContentAnalytics .hb-analytics-performance .hb-perf-meter{width:min(100%,100px);height:7px;border-radius:99px;background:#e2e8f0;overflow:hidden;margin-top:5px;}
+#tabContentAnalytics .hb-analytics-performance .hb-perf-meter>span{display:block;height:100%;background:#16a34a;border-radius:inherit;max-width:100%;}
+@media(max-width:1000px){#tabContentAnalytics .hb-analytics-kpis{grid-template-columns:repeat(2,minmax(0,1fr));}#tabContentAnalytics .hb-analytics-grid{grid-template-columns:1fr;}}
+@media(max-width:560px){#tabContentAnalytics{padding:12px!important;}#tabContentAnalytics .hb-analytics-panel{padding:13px;}#tabContentAnalytics .hb-analytics-kpis{gap:8px;}#tabContentAnalytics .hb-analytics-kpi{padding:11px;}#tabContentAnalytics .hb-analytics-kpi strong{font-size:19px;}#tabContentAnalytics .hb-analytics-chart{height:215px;}#tabContentAnalytics .hb-analytics-two-values{grid-template-columns:1fr;}}
+@media print{#tabContentAnalytics .hb-analytics-panel{break-inside:avoid;}#tabContentAnalytics .hb-analytics-kpis{grid-template-columns:repeat(4,1fr);}#tabContentAnalytics .hb-analytics-grid{grid-template-columns:1fr 1fr;}}
+
+
+/* Analytics cards size naturally to their content, without oversized uniform heights. */
+#tabContentAnalytics .hb-analytics-grid {align-items:start;gap:12px;}
+#tabContentAnalytics .hb-analytics-panel {height:auto;align-self:start;padding:15px 16px;}
+#tabContentAnalytics .hb-analytics-chart {height:205px;margin-top:10px;}
+#tabContentAnalytics .hb-analytics-total-amount {margin-top:9px;align-items:baseline;gap:9px;}
+#tabContentAnalytics .hb-analytics-total-amount span {max-width:44ch;}
+#tabContentAnalytics .hb-analytics-breakdown {margin-top:12px;}
+#tabContentAnalytics .hb-analytics-table-explain {margin:0;padding:10px 12px 8px!important;line-height:1.6;color:#475569;font-size:11px;}
+#tabContentAnalytics .hb-analytics-compact-table tfoot {font-weight:800;color:#0f172a;background:#f0fdf4;}
+#tabContentAnalytics .hb-analytics-compact-table tfoot td {border-top:2px solid #cbd5e1;}
+#tabContentAnalytics .hb-analytics-rent-breakdown .overflow-x-auto {max-height:320px;overflow:auto;}
+#tabContentAnalytics .hb-analytics-two-values {margin-top:11px;gap:9px;}
+#tabContentAnalytics .hb-analytics-two-values>div {padding:10px;}
+#tabContentAnalytics .hb-analytics-clarifier {margin-top:9px;}
+#tabContentAnalytics .hb-analytics-legend {margin-top:6px;}
+#tabContentAnalytics .hb-analytics-footer-note {margin-top:6px;}
+@media(max-width:560px){#tabContentAnalytics .hb-analytics-panel{padding:12px;}#tabContentAnalytics .hb-analytics-chart{height:195px;}}
+
+/* Analytics cards: independent stacks fill available column space naturally. */
+#tabContentAnalytics .hb-analytics-masonry {
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;
+  gap:12px;width:100%;min-width:0;
+}
+#tabContentAnalytics .hb-analytics-stack {
+  display:flex;flex-direction:column;align-items:stretch;
+  min-width:0;gap:12px;
+}
+#tabContentAnalytics .hb-analytics-stack > .hb-analytics-panel {
+  width:100%;height:auto;min-height:0;align-self:auto;margin:0;
+}
+#tabContentAnalytics .hb-analytics-total-amount {
+  display:flex;flex-direction:column;align-items:flex-start;gap:3px;
+  margin-top:10px;
+}
+#tabContentAnalytics .hb-analytics-total-amount > span {
+  font-size:12px;font-weight:750;color:#475569;line-height:1.4;
+  max-width:none;
+}
+#tabContentAnalytics .hb-analytics-total-amount > strong {
+  font-size:clamp(21px,2.4vw,28px);line-height:1.2;
+}
+@media(max-width:1000px) {
+  #tabContentAnalytics .hb-analytics-masonry {grid-template-columns:1fr;}
+}
+@media print {
+  #tabContentAnalytics .hb-analytics-masonry {grid-template-columns:repeat(2,minmax(0,1fr));}
+}
+
+/* Analytics report title first; period controls stay below it.
+   Month Range expands to the RIGHT of the dropdown without a separate date row. */
+#tabContentAnalytics .hb-analytics-report-head {
+  display:flex; flex-direction:column; align-items:stretch;
+  gap:10px; min-width:0;
+}
+#tabContentAnalytics .hb-analytics-filter-toolbar {
+  display:flex; align-items:center; justify-content:flex-start;
+  gap:8px 10px; flex-wrap:wrap; width:100%; min-width:0;
+  margin:0;
+}
+#tabContentAnalytics .hb-analytics-filter-toolbar > label {white-space:nowrap;}
+#tabContentAnalytics .hb-analytics-filter-toolbar select {
+  width:142px; min-width:142px; height:38px; box-sizing:border-box;
+}
+#tabContentAnalytics .hb-analytics-filter-toolbar .hb-analytics-tool-btn {
+  min-height:38px; flex-shrink:0;
+}
+#tabContentAnalytics .hb-analytics-range-controls {
+  display:inline-flex; align-items:center; justify-content:flex-start;
+  gap:8px 10px; flex-wrap:wrap; width:auto; max-width:100%;
+  margin:0; padding:0; border:0; background:transparent;
+}
+#tabContentAnalytics .hb-analytics-range-controls.hidden {display:none!important;}
+#tabContentAnalytics .hb-analytics-range-controls label {
+  display:inline-flex; flex-direction:row; align-items:center;
+  gap:6px; margin:0; color:#475569; white-space:nowrap;
+  font-size:12px; font-weight:700;
+}
+#tabContentAnalytics .hb-analytics-range-controls input[type="month"] {
+  display:block; box-sizing:border-box; width:150px; min-width:0;
+  height:38px; padding:0 8px; border:1px solid #cbd5e1;
+  border-radius:9px; background:#fff; color:#0f172a; font-size:12px;
+}
+#tabContentAnalytics .hb-analytics-filter-toolbar select:focus-visible,
+#tabContentAnalytics .hb-analytics-range-controls input:focus-visible {
+  outline:2px solid #15803d; outline-offset:2px;
+}
+@media(max-width:640px){
+  #tabContentAnalytics .hb-analytics-filter-toolbar {justify-content:flex-start;}
+  #tabContentAnalytics .hb-analytics-range-controls {flex:1 1 100%;}
+}
+
+/* Upcoming Move-outs: compact, independent card in Analytics. */
+#tabContentAnalytics .hb-moveouts-summary {
+  display:flex;align-items:baseline;flex-wrap:wrap;gap:7px;
+  margin-top:10px;color:#475569;font-size:12px;
+}
+#tabContentAnalytics .hb-moveouts-summary strong {
+  color:#0f172a;font-size:25px;line-height:1.2;font-weight:800;
+}
+#tabContentAnalytics .hb-moveouts-list {
+  margin-top:12px;border:1px solid #e2e8f0;border-radius:11px;
+  max-height:280px;overflow:auto;background:#fff;
+}
+#tabContentAnalytics .hb-moveout-row {
+  display:flex;align-items:center;justify-content:space-between;
+  gap:12px;padding:11px 12px;border-top:1px solid #e2e8f0;
+}
+#tabContentAnalytics .hb-moveout-row:first-child {border-top:0;}
+#tabContentAnalytics .hb-moveout-person {min-width:0;display:grid;gap:4px;}
+#tabContentAnalytics .hb-moveout-person strong {
+  font-size:12px;color:#0f172a;overflow-wrap:anywhere;
+}
+#tabContentAnalytics .hb-moveout-person span {
+  font-size:11px;line-height:1.4;color:#64748b;overflow-wrap:anywhere;
+}
+#tabContentAnalytics .hb-moveout-date {flex:0 0 auto;text-align:right;}
+#tabContentAnalytics .hb-moveout-date small {
+  display:block;font-size:10px;color:#64748b;margin-bottom:3px;
+}
+#tabContentAnalytics .hb-moveout-date time {
+  color:#334155;font-size:12px;font-weight:750;font-variant-numeric:tabular-nums;
+}
+#tabContentAnalytics .hb-moveouts-empty {
+  margin:0;padding:16px 12px;color:#64748b;font-size:12px;
+}
+#tabContentAnalytics .hb-moveouts-note {
+  margin-top:9px;color:#64748b;font-size:11px;line-height:1.5;
+}
+@media(max-width:420px) {
+  #tabContentAnalytics .hb-moveout-row {align-items:flex-start;}
+  #tabContentAnalytics .hb-moveout-date time {font-size:11px;}
+}
+
+
+/* Analytics customization: same Filter + checkboxes + grip sorting as Overview. */
+#tabContentAnalytics .hb-analytics-heading-row {display:flex;justify-content:space-between;align-items:flex-start;gap:14px;min-width:0;}
+#tabContentAnalytics .hb-analytics-filter {position:relative;flex:0 0 auto;z-index:24;}
+#tabContentAnalytics .hb-analytics-filter-button {display:inline-flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;user-select:none;min-height:37px;padding:7px 12px;font-size:12px;font-weight:750;color:#166534;border:1px solid #bbf7d0;background:#f0fdf4;border-radius:10px;list-style:none;box-shadow:0 2px 5px rgba(15,23,42,.04);white-space:nowrap;}
+#tabContentAnalytics .hb-analytics-filter-button::-webkit-details-marker {display:none;}
+#tabContentAnalytics .hb-analytics-filter[open] .hb-analytics-filter-button {background:#dcfce7;border-color:#86efac;}
+#tabContentAnalytics .hb-analytics-filter[open] .hb-analytics-filter-button .fa-chevron-down {transform:rotate(180deg);}
+#tabContentAnalytics .hb-analytics-filter-button:focus-visible {outline:2px solid #16a34a;outline-offset:3px;}
+#tabContentAnalytics .hb-analytics-filter-menu {position:absolute;top:calc(100% + 7px);right:0;width:min(360px,calc(100vw - 30px));padding:15px 14px 10px;border-radius:15px;background:#fff;border:1px solid #e2e8f0;box-shadow:0 16px 38px rgba(15,23,42,.17);color:#334155;z-index:25;}
+#tabContentAnalytics .hb-analytics-filter-title {display:block;color:#0f172a;font-size:12px;font-weight:850;margin-bottom:6px;}
+#tabContentAnalytics .hb-analytics-filter-help {color:#64748b;font-size:11px;line-height:1.55;margin:0 0 8px;}
+#tabContentAnalytics .hb-analytics-order-list {max-height:min(52vh,360px);overflow-y:auto;overflow-x:hidden;padding:2px 0 4px;overscroll-behavior:contain;}
+#tabContentAnalytics .hb-analytics-filter-item {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 1px;border-radius:8px;}
+#tabContentAnalytics .hb-analytics-filter-item label {display:flex;align-items:center;gap:8px;flex:1;min-width:0;font-size:12px;color:#334155;cursor:pointer;}
+#tabContentAnalytics .hb-analytics-filter-item input {width:15px;height:15px;flex:none;accent-color:#15803d;cursor:pointer;}
+#tabContentAnalytics .hb-analytics-filter-item label span {min-width:0;overflow-wrap:anywhere;}
+#tabContentAnalytics .hb-analytics-filter-grip {display:grid;place-items:center;flex:none;width:34px;height:34px;background:#fff;color:#166534;border:1px solid #dbe4ed;border-radius:9px;cursor:grab;touch-action:none;user-select:none;}
+#tabContentAnalytics .hb-analytics-filter-grip:active {cursor:grabbing;}
+#tabContentAnalytics .hb-analytics-filter-grip:focus-visible {outline:2px solid #16a34a;outline-offset:2px;}
+#tabContentAnalytics .hb-analytics-filter-item.is-dragging {opacity:.65;position:relative;z-index:1;background:#f0fdf4;}
+#tabContentAnalytics .hb-analytics-drop-before {box-shadow:inset 0 3px #16a34a;}
+#tabContentAnalytics .hb-analytics-drop-after {box-shadow:inset 0 -3px #16a34a;}
+#tabContentAnalytics .hb-analytics-filter-footer {display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:8px;padding-top:10px;border-top:1px solid #e2e8f0;color:#64748b;font-size:11px;}
+#tabContentAnalytics .hb-analytics-filter-footer button {border:0;background:transparent;color:#166534;font-weight:750;cursor:pointer;padding:5px;}
+#tabContentAnalytics .hb-analytics-filter-footer button:hover {text-decoration:underline;}
+#tabContentAnalytics .hb-analytics-title-tools {display:flex;align-items:center;gap:7px;flex:0 0 auto;}
+#tabContentAnalytics .hb-analytics-title-tools > i {display:grid;place-items:center;color:#15803d;background:#f0fdf4;border:1px solid #dcfce7;width:35px;height:35px;border-radius:10px;font-size:14px;}
+#tabContentAnalytics .hb-analytics-panel[hidden],#tabContentAnalytics .hb-analytics-stack[hidden],#tabContentAnalytics .hb-analytics-masonry[hidden],#tabContentAnalytics .hb-analytics-custom-empty[hidden] {display:none!important;}
+#tabContentAnalytics .hb-analytics-custom-empty {padding:22px 15px;text-align:center;font-size:12px;color:#64748b;background:#fff;border:1px dashed #cbd5e1;border-radius:12px;}
+@media(max-width:540px){#tabContentAnalytics .hb-analytics-heading-row {gap:8px;}#tabContentAnalytics .hb-analytics-filter-menu {right:-3px;}#tabContentAnalytics .hb-analytics-title-tools {gap:4px;}#tabContentAnalytics .hb-analytics-title-tools > i {width:30px;height:32px;}}
+/* Keep Analytics Filter accessible when every report card is hidden.
+   The workspace normally clips overflow to round its edges. Opening the
+   dropdown must temporarily release that clipping and reserve scroll space. */
+#hbOwnerWorkspaceContent:has(#hbAnalyticsFilter[open]) {
+  overflow: visible !important;
+  position: relative;
+  z-index: 30;
+}
+#tabContentAnalytics:has(#hbAnalyticsFilter[open]) {
+  overflow: visible;
+  min-height: 485px;
+}
+#tabContentAnalytics .hb-analytics-filter-menu {
+  box-sizing: border-box;
+  max-width: calc(100vw - 24px);
+}
+#tabContentAnalytics #hbAnalyticsFilter[open] .hb-analytics-filter-menu {
+  max-height: min(480px, calc(100dvh - 88px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+@media print {#tabContentAnalytics .hb-analytics-filter {display:none!important;}}
 </style>
 </head>
 <body class="min-h-screen flex flex-col font-sans text-slate-800 antialiased selection:bg-brand-500 selection:text-white">
@@ -252,10 +705,10 @@
       <nav class="hb-owner-navigation" aria-label="Owner dashboard sections">
 <button type="button" id="tabBtnOverview" class="admin-tab-btn hb-owner-nav-btn hb-owner-active" onclick="switchAdminTab('overview')" aria-current="page"><i class="fa-solid fa-table-cells-large" aria-hidden="true"></i><span>Overview</span></button>
 <button type="button" id="tabBtnListings" class="admin-tab-btn hb-owner-nav-btn" onclick="switchAdminTab('listings')" aria-current="false"><i class="fa-solid fa-building" aria-hidden="true"></i><span>My Properties</span></button>
-<button type="button" id="tabBtnVisitations" class="admin-tab-btn hb-owner-nav-btn" onclick="switchAdminTab('visitations')" aria-current="false"><i class="fa-solid fa-calendar-check" aria-hidden="true"></i><span>Visitations</span><span id="badgeVisitCount" class="hb-owner-count">0</span></button>
-<button type="button" id="tabBtnReservations" class="admin-tab-btn hb-owner-nav-btn" onclick="switchAdminTab('reservations')" aria-current="false"><i class="fa-solid fa-calendar-days" aria-hidden="true"></i><span>Reservations</span><span id="badgeReservationCount" class="hb-owner-count">0</span></button>
-<button type="button" id="tabBtnPayments" class="admin-tab-btn hb-owner-nav-btn" onclick="switchAdminTab('payments')" aria-current="false"><i class="fa-solid fa-users" aria-hidden="true"></i><span>Tenants & Rent</span><span id="badgeOverdueCount" class="hb-owner-count">0</span></button>
-<button type="button" id="tabBtnChats" class="admin-tab-btn hb-owner-nav-btn" onclick="switchAdminTab('chats')" aria-current="false"><i class="fa-solid fa-comments" aria-hidden="true"></i><span>Messages</span><span id="badgeChatCount" class="hb-owner-count">0</span></button>
+<button type="button" id="tabBtnVisitations" class="admin-tab-btn hb-owner-nav-btn" onclick="switchAdminTab('visitations')" aria-current="false"><i class="fa-solid fa-calendar-check" aria-hidden="true"></i><span>Visitations</span><span id="badgeVisitCount" class="hb-owner-count" style="display:none">0</span></button>
+<button type="button" id="tabBtnReservations" class="admin-tab-btn hb-owner-nav-btn" onclick="switchAdminTab('reservations')" aria-current="false"><i class="fa-solid fa-calendar-days" aria-hidden="true"></i><span>Reservations</span><span id="badgeReservationCount" class="hb-owner-count" style="display:none">0</span></button>
+<button type="button" id="tabBtnPayments" class="admin-tab-btn hb-owner-nav-btn" onclick="switchAdminTab('payments')" aria-current="false"><i class="fa-solid fa-users" aria-hidden="true"></i><span>Tenants & Rent</span><span id="badgeOverdueCount" class="hb-owner-count" style="display:none">0</span></button>
+<button type="button" id="tabBtnChats" class="admin-tab-btn hb-owner-nav-btn" onclick="switchAdminTab('chats')" aria-current="false"><i class="fa-solid fa-comments" aria-hidden="true"></i><span>Messages</span><span id="badgeChatCount" class="hb-owner-count" style="display:none">0</span></button>
 <button type="button" id="tabBtnAnnouncements" class="admin-tab-btn hb-owner-nav-btn" onclick="switchAdminTab('announcements')" aria-current="false"><i class="fa-solid fa-bullhorn" aria-hidden="true"></i><span>Announcements</span></button>
 <button type="button" id="tabBtnAnalytics" class="admin-tab-btn hb-owner-nav-btn" onclick="switchAdminTab('analytics')" aria-current="false"><i class="fa-solid fa-chart-line" aria-hidden="true"></i><span>Analytics</span></button>
       </nav>
@@ -516,36 +969,30 @@
         </div>
         <!-- Tab 2: Tenant Register + Automatic Payment Tracker -->
         <div id="tabContentPayments" class="hidden p-6 space-y-5">
-            <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
-                <div>
-                    <h3 class="font-bold text-slate-900 text-base">Tenant Register & Monthly Rent Tracker</h3>
-                    <p class="text-sm text-slate-500 mt-1">Tenancy records and monthly dues, together.</p>
-                </div>
-                <span class="text-[11px] text-slate-500">Assign tenants from <strong>My Property Listings</strong>.</span>
-            </div>
-            <div class="bg-blue-50 border border-blue-200 rounded-xl p-4 text-xs text-blue-900 flex gap-3">
-                <i class="fa-solid fa-circle-info text-blue-600 text-base mt-0.5"></i>
-                <p><strong>Rent monitoring, not payment collection.</strong> Rent records are generated from saved tenant assignments. Mark payments as paid after verifying them with the tenant. "Preview Reminder" shows suggested SMS text; it does not send a message or transfer money.</p>
-            </div>
             <div id="rentTrackerSummary" class="hidden" aria-hidden="true"></div>
             <!-- One tenant row with the most relevant due; history expands on demand. -->
             <div class="space-y-3">
-                <div class="flex flex-wrap justify-between gap-2 items-center">
-                    <div>
-                        <h4 class="font-bold text-slate-900">Tenants & Monthly Rent</h4>
-                        <p class="text-xs text-slate-500 mt-1">Select a record for full tenancy and payment history.</p>
+                <div class="hb-tenant-workspace-toolbar">
+                    <div class="hb-tenant-toolbar-header">
+                        <div>
+                            <h4 id="hbTenantListHeading" class="font-bold text-slate-900">Tenants & Monthly Rent</h4>
+                            <p id="hbTenantListDescription" class="text-xs text-slate-500 mt-1">Open a tenant card to view full tenancy information, rent dues, and payment history.</p>
+                        </div>
+                        <button type="button" id="hbTenantArchiveToggle" class="hb-tenant-archive-folder"
+                          onclick="toggleTenantArchiveView()" title="View archived tenants" aria-label="View archived tenants" aria-pressed="false">
+                          <i class="fa-solid fa-folder-closed" aria-hidden="true"></i>
+                          <span>Archive (0)</span>
+                        </button>
                     </div>
-                    <div class="rent-filters flex flex-wrap gap-2 items-center rounded-xl border border-emerald-200 bg-emerald-50 p-2">
-                        <span class="text-xs font-bold text-emerald-800"><i class="fa-solid fa-filter mr-1"></i>Filter records</span>
-                        <label class="text-xs text-slate-700 font-semibold">Tenancy
-                            <select id="tenancyStatusFilter" class="border border-slate-300 rounded-md px-2 py-1 ml-1 bg-white" onchange="renderAdminTables()">
-                                <option value="all">Active & Ended</option>
-                                <option value="active">Active only</option>
-                                <option value="ended">Ended only</option>
-                            </select>
+                    <div id="hbTenantSearchFilters" class="hb-tenant-search-filters" role="search" aria-label="Find tenant records">
+                        <label class="hb-tenant-search-field" for="hbTenantSearch">
+                            <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+                            <input type="search" id="hbTenantSearch" autocomplete="off"
+                              placeholder="Search tenants, properties, rooms..." aria-label="Search tenants"
+                              oninput="renderRentTracker()">
                         </label>
-                        <label class="text-xs text-slate-700 font-semibold">Payments
-                            <select id="paymentStatusFilter" class="border border-slate-300 rounded-md px-2 py-1 ml-1 bg-white" onchange="renderAdminTables()">
+                        <label id="hbTenantPaymentFilterWrap" class="hb-tenant-payment-filter text-xs font-semibold">Payments
+                            <select id="paymentStatusFilter" onchange="renderRentTracker()">
                                 <option value="all">All dues</option>
                                 <option value="pending">Pending</option>
                                 <option value="overdue">Overdue</option>
@@ -554,18 +1001,10 @@
                         </label>
                     </div>
                 </div>
-                <div class="overflow-x-auto">
-                    <table class="w-full text-left text-xs border-collapse">
-                        <thead><tr class="bg-slate-100 text-slate-600 font-bold uppercase tracking-wider">
-                            <th class="p-3 rounded-l-lg">Tenant</th>
-                            <th class="p-3">Property / Room</th>
-                            <th class="p-3">Monthly Rent</th>
-                            <th class="p-3">Expected Move-out</th><th class="p-3">Relevant Due</th>
-                            <th class="p-3">Payment Status</th>
-                            <th class="p-3 rounded-r-lg text-right">Actions</th>
-                        </tr></thead>
-                        <tbody id="adminPaymentsTable" class="divide-y divide-slate-200 text-slate-700"></tbody>
-                    </table>
+                <!-- Owner tenant register: three listing-style cards per desktop row.
+                     The details button opens a separate management popup without shifting cards. -->
+                <div id="adminPaymentsTable" class="hb-tenant-cards" role="list" aria-label="Tenant records">
+                    <p class="hb-tenant-empty">Tenant records will appear here.</p>
                 </div>
             </div>
         </div>
@@ -618,42 +1057,109 @@
             </div>
         </div>
 
-        <!-- Owner analytics: all detailed reports grouped in one workspace -->
-        <section id="tabContentAnalytics" class="hidden p-5 space-y-4 analytics-report">
-          <div class="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
-            <div><p class="text-xs uppercase font-bold tracking-widest text-emerald-700">Homebound / Management Report</p>
-              <h3 class="text-xl font-bold">Analytics & forecasting</h3><p id="analyticsPeriod" class="text-xs text-slate-500"></p></div>
-            <div class="flex flex-wrap items-center gap-2 print-hide">
-              <label for="analyticsPeriodFilter" class="text-xs font-semibold text-slate-700">Period</label>
+        <!-- Owner analytics: source-grounded figures, clear labels and accessible details. -->
+        <section id="tabContentAnalytics" class="hidden p-5 space-y-4 analytics-report" aria-label="Owner analytics">
+          <div class="hb-analytics-report-head border-b border-slate-200 pb-3">
+            <div class="hb-analytics-heading-row">
+              <div class="min-w-0">
+                <p class="text-xs uppercase font-bold tracking-widest text-emerald-700">Homebound / Management report</p>
+                <h3 class="text-xl font-bold text-slate-900">Analytics report</h3>
+                <p id="analyticsPeriod" class="text-xs text-slate-500 mt-1"></p>
+              </div>
+              <details id="hbAnalyticsFilter" class="hb-analytics-filter print-hide">
+                <summary class="hb-analytics-filter-button" aria-label="Customize visible Analytics cards">
+                  <i class="fa-solid fa-filter" aria-hidden="true"></i>
+                  <span>Filter</span>
+                  <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+                </summary>
+                <div class="hb-analytics-filter-menu" role="group" aria-label="Show and rearrange Analytics cards">
+                  <strong class="hb-analytics-filter-title">Show in Analytics</strong>
+                  <p class="hb-analytics-filter-help">Hold and drag a grip to rearrange cards. Use arrow keys on a grip for keyboard sorting.</p>
+                  <div id="hbAnalyticsOrderList" class="hb-analytics-order-list" aria-label="Reorder Analytics cards"></div>
+                  <div class="hb-analytics-filter-footer">
+                    <span id="hbAnalyticsSelectedCount">5 of 5 shown</span>
+                    <button type="button" id="hbAnalyticsShowAll">Show all</button>
+                  </div>
+                  <div class="hb-analytics-sort-status sr-only" id="hbAnalyticsSortStatus" role="status" aria-live="polite"></div>
+                </div>
+              </details>
+            </div>
+            <div class="hb-analytics-filter-toolbar print-hide">
+              <label for="analyticsPeriodFilter" class="text-xs font-semibold text-slate-700">Reporting period</label>
               <select id="analyticsPeriodFilter" onchange="refreshOwnerAnalyticsPeriod()" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
                 <option value="all" selected>All data</option>
                 <option value="monthly">This month</option>
                 <option value="range">Month range</option>
               </select>
-              <span id="analyticsRangeControls" class="hidden flex flex-wrap items-center gap-2">
-                <label for="analyticsStartMonth" class="text-xs text-slate-600">From</label>
-                <input id="analyticsStartMonth" type="month" aria-label="Start month" class="rounded-lg border border-slate-300 px-2 py-2 text-sm" onchange="refreshOwnerAnalyticsPeriod()">
-                <label for="analyticsEndMonth" class="text-xs text-slate-600">To</label>
-                <input id="analyticsEndMonth" type="month" aria-label="End month" class="rounded-lg border border-slate-300 px-2 py-2 text-sm" onchange="refreshOwnerAnalyticsPeriod()">
-              </span>
-              <button type="button" onclick="printAnalyticsReport()" class="simple-icon-btn" title="Print analytics report" aria-label="Print analytics report"><i class="fa-solid fa-print"></i></button>
+              <div id="analyticsRangeControls" class="hb-analytics-range-controls hidden print-hide" role="group" aria-label="Custom month range">
+                <label for="analyticsStartMonth">From
+                  <input id="analyticsStartMonth" type="month" aria-label="Start month" onchange="refreshOwnerAnalyticsPeriod()">
+                </label>
+                <label for="analyticsEndMonth">To
+                  <input id="analyticsEndMonth" type="month" aria-label="End month" onchange="refreshOwnerAnalyticsPeriod()">
+                </label>
+              </div>
+              <button id="hbAnalyticsRefresh" type="button" onclick="hbRefreshAnalyticsData()" class="hb-analytics-tool-btn" title="Refresh analytics from saved records" aria-label="Refresh analytics data"><i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i> Refresh</button>
+              <button type="button" onclick="printAnalyticsReport()" class="hb-analytics-tool-btn" title="Print analytics report" aria-label="Print analytics report"><i class="fa-solid fa-print" aria-hidden="true"></i></button>
             </div>
           </div>
           <p id="analyticsDateError" class="hidden text-xs text-rose-700" role="alert">Choose a valid month range (From must not be after To).</p>
-          <p id="analyticsSource" class="text-xs text-slate-500"></p>
-          <p id="analyticsChartNotice" class="hidden rounded-lg bg-amber-50 border border-amber-200 text-amber-900 p-3 text-xs">Chart library unavailable. Summary figures and month-by-month tables remain available. Check your internet connection to display charts.</p>
-          <div data-analytics-view="demand" class="analytics-view grid grid-cols-1 lg:grid-cols-2 gap-3">
-            <div class="analytics-panel"><h4>Student inquiries by month</h4><p>Month and year, from recorded conversations</p><div class="h-64"><canvas id="chartSeasonalInflux"></canvas></div></div>
-            <div class="analytics-panel"><h4>Income received by property</h4><p>Verified payments marked paid in the selected period</p><div class="h-64"><canvas id="chartIncomePerProperty"></canvas></div></div>
+          <p id="analyticsChartNotice" class="hidden rounded-lg bg-amber-50 border border-amber-200 text-amber-900 p-3 text-xs">Charts could not load. The figures and expandable tables below still show the available records. Reconnect to the internet to display charts.</p>
+          <div id="hbAnalyticsMasonry" class="hb-analytics-masonry" aria-label="Customizable Analytics reports">
+            <div class="analytics-view hb-analytics-stack" data-hb-analytics-column="0">
+              <article data-hb-analytics-card="inquiries" class="analytics-panel hb-analytics-panel">
+              <div class="hb-analytics-title"><div><h4>Student Inquiries</h4><p>One recorded conversation counts as one inquiry, not one per chat message.</p></div><span class="hb-analytics-title-tools"><i class="fa-regular fa-comments" aria-hidden="true"></i></span></div>
+              <div class="hb-analytics-highlight"><strong id="hbAnalyticsInquiriesTotal">—</strong><span id="hbAnalyticsInquiriesInsight">Conversations started in the selected period</span></div>
+              <div class="hb-analytics-chart"><canvas id="chartSeasonalInflux" aria-label="Student conversations opened by month" role="img"></canvas><p id="hbAnalyticsInquiryEmpty" class="hb-analytics-empty hidden">No recorded inquiries for these months.</p></div>
+              <details class="hb-analytics-breakdown"><summary>See inquiries by month and listing</summary><div class="overflow-x-auto"><table><thead><tr><th>Month</th><th>Listing concerned</th><th>Inquiries</th></tr></thead><tbody id="hbAnalyticsInquiriesRows"></tbody></table></div></details>
+            </article>
+              <article data-hb-analytics-card="forecast" class="analytics-panel hb-analytics-panel">
+              <div class="hb-analytics-title"><div><h4>Monthly Rent Forecast</h4><p>Compare recorded monthly rent dues with next month’s scheduled or estimated rent. A forecast is not money received.</p></div><span class="hb-analytics-title-tools"><i class="fa-solid fa-chart-line" aria-hidden="true"></i></span></div>
+              <div class="hb-analytics-two-values"><div><small>Recorded dues · selected period</small><strong id="hbAnalyticsRecordedDues">—</strong></div><div><small id="hbAnalyticsEstimateLabel">Next month forecast</small><strong id="hbAnalyticsProjectedRent">—</strong></div></div>
+              <p id="forecastNote" class="hb-analytics-clarifier">Next month uses scheduled dues when available; otherwise an estimate from active tenancies.</p>
+              <div class="hb-analytics-chart hb-forecast-chart"><canvas id="chartRentMonthly" aria-label="Recorded rent due by month compared with next month's scheduled or estimated amount" role="img"></canvas><p id="hbAnalyticsForecastEmpty" class="hb-analytics-empty hidden">No recorded dues or forecast available for this period.</p></div>
+              <details class="hb-analytics-breakdown"><summary>View forecast amounts and basis</summary><div class="overflow-x-auto"><table class="hb-analytics-compact-table"><thead><tr><th>Month</th><th>Amount</th><th>Basis</th></tr></thead><tbody id="forecastMonthlyRows"></tbody></table></div></details>
+            </article>
+            </div>
+            <div class="analytics-view hb-analytics-stack" data-hb-analytics-column="1">
+              <article data-hb-analytics-card="payments" class="analytics-panel hb-analytics-panel">
+              <div class="hb-analytics-title"><div><h4>Rent Payment Status by Property</h4><p>Compare paid and outstanding rent for the selected month. Chart colors show the two amounts for each property.</p></div><span class="hb-analytics-title-tools"><i class="fa-solid fa-peso-sign" aria-hidden="true"></i></span></div>
+              <div class="hb-analytics-highlight hb-analytics-total-amount"><span>Total Due</span><strong id="hbAnalyticsPaidTotal">—</strong></div>
+              <div class="hb-analytics-legend" aria-label="Rent chart legend"><span><i class="hb-legend-dot hb-legend-paid"></i>Paid</span><span><i class="hb-legend-dot hb-legend-unpaid"></i>Unpaid</span></div>
+              <div class="hb-analytics-chart"><canvas id="chartIncomePerProperty" role="img" aria-label="Paid and unpaid rent due by property"></canvas><p id="hbAnalyticsPaidEmpty" class="hb-analytics-empty hidden">No recorded rent due for these months.</p></div>
+              <details class="hb-analytics-breakdown hb-analytics-rent-breakdown">
+                <summary>View rent totals by property</summary>
+                <p class="hb-analytics-table-explain"><strong>Paid</strong> means marked paid in HOMEBOUND. <strong>Unpaid</strong> includes pending or overdue amounts. These are grouped by the month rent is <strong>due</strong>, not when payment was received.</p>
+                <div class="overflow-x-auto"><table class="hb-analytics-compact-table"><thead><tr><th>Property</th><th>Paid</th><th>Unpaid</th></tr></thead><tbody id="hbAnalyticsIncomeRows"></tbody><tfoot id="hbAnalyticsIncomeFoot"></tfoot></table></div>
+              </details>
+            </article>
+              <article data-hb-analytics-card="performance" data-analytics-view="properties" class="analytics-panel hb-analytics-panel">
+              <div class="hb-analytics-title"><div><h4>Property Performance</h4><p>Current occupancy by bed and each property's advertised monthly rent. Bed counts are not reconstructed for past months.</p></div><span class="hb-analytics-title-tools"><i class="fa-solid fa-building" aria-hidden="true"></i></span></div>
+              <p id="hbAnalyticsPropertySummary" class="hb-analytics-property-note"></p>
+              <div class="hb-analytics-table-wrap"><table class="hb-analytics-performance"><thead><tr><th>Property</th><th>Occupied beds</th><th>Advertised rent / month</th></tr></thead><tbody id="analyticsPropertyRows"></tbody></table></div>
+              <p class="hb-analytics-clarifier">Occupancy reflects current saved bed statuses. Advertised rent is the listing's stated price, not rent collected.</p>
+            </article>
+              <article data-hb-analytics-card="moveouts" class="analytics-panel hb-analytics-panel hb-moveouts-panel" aria-labelledby="hbAnalyticsMoveoutsTitle">
+              <div class="hb-analytics-title">
+                <div>
+                  <h4 id="hbAnalyticsMoveoutsTitle">Upcoming Move-outs</h4>
+                  <p>Expected departures in the next 30 days.</p>
+                </div>
+                <span class="hb-analytics-title-tools"><i class="fa-solid fa-calendar-check" aria-hidden="true"></i></span>
+              </div>
+              <div class="hb-moveouts-summary">
+                <strong id="hbAnalyticsMoveoutCount">0</strong>
+                <span>tenant(s) scheduled to move out</span>
+              </div>
+              <div id="hbAnalyticsMoveoutsList" class="hb-moveouts-list" aria-live="polite">
+                <p class="hb-moveouts-empty">No scheduled move-outs in the next 30 days.</p>
+              </div>
+              <p class="hb-moveouts-note">Based on expected move-out dates, not confirmed departures.</p>
+            </article>
+            </div>
           </div>
-          <div data-analytics-view="rent" class="analytics-view space-y-3">
-            <div class="analytics-panel"><h4>Rent dues & contracted rent forecast</h4><div class="h-72"><canvas id="chartRentMonthly"></canvas></div><details class="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3"><summary class="cursor-pointer text-xs font-semibold text-slate-700">Monthly figures & methodology</summary><p id="forecastNote" class="text-xs text-slate-500 mt-2">Historical amounts use recorded due dates; future values are projections, not collected income.</p><div class="overflow-x-auto"><table class="w-full text-left text-xs mt-3"><thead><tr class="border-b"><th class="p-2">Month</th><th class="p-2">Recorded dues</th><th class="p-2">Projected contractual rent</th><th class="p-2">Basis</th></tr></thead><tbody id="forecastMonthlyRows"></tbody></table></div></details></div>
-            <div class="analytics-panel"><h4>Occupancy rate by month</h4><p>Estimated bed occupancy from tenancy dates and current bed capacity</p><div class="h-60"><canvas id="chartMonthlyOccupancy"></canvas></div><p class="text-xs text-slate-500 mt-2">Historical capacity changes are not recorded; rates are estimates, not audited occupancy.</p></div>
-          </div>
-          <div data-analytics-view="properties" class="analytics-view space-y-3">
-            <div class="analytics-panel"><h4>Property performance</h4><div class="overflow-x-auto mt-3"><table class="w-full text-left text-sm"><thead class="bg-slate-100"><tr><th class="p-2">Property</th><th class="p-2">Rooms</th><th class="p-2">Available</th><th class="p-2">Rent range</th><th class="p-2">Inquiries</th><th class="p-2">Visits</th></tr></thead><tbody id="analyticsPropertyRows"></tbody></table></div></div>
-          </div>
-          <p class="text-xs text-slate-500">Only recorded information is shown. Forecasts assume active contracts continue unless a planned end date is entered.</p>
+          <p id="hbAnalyticsEmptyState" class="hb-analytics-custom-empty" hidden>All Analytics cards are hidden. Open Filter to choose which reports to display.</p>
+          <p class="hb-analytics-footer-note">Reports use your selected reporting period. Figures use saved HOMEBOUND records; paid rent reflects installments marked paid. Bed occupancy is a current snapshot; future rent is not guaranteed.</p>
         </section>
         <section id="tabContentAnnouncements" class="hidden p-5 space-y-4">
           <div><h3 class="text-lg font-bold">Tenant announcement board</h3><p class="text-sm text-slate-500">Post updates for all active tenants or a single property. Tenants can read updates through their private link.</p></div>
@@ -1195,6 +1701,42 @@
  </div>
 </div>
 
+
+<!-- Read-only tenant rental view opened by scanning one tenant's private QR code. -->
+<section id="hbRentalQrViewer" hidden aria-labelledby="hbRentalQrHeading">
+  <div class="hb-qr-view-shell">
+    <header class="hb-qr-view-header">
+      <div><h1 id="hbRentalQrHeading"><i class="fa-solid fa-house-user" aria-hidden="true"></i> Homebound Rental Information</h1>
+        <p>Private tenant link · read-only record</p></div>
+      <a class="hb-qr-exit" href="./index.html" aria-label="Close rental information">Exit</a>
+    </header>
+    <div id="hbRentalQrContent" class="hb-qr-view-body" aria-live="polite">Loading your rental information…</div>
+  </div>
+</section>
+
+<!-- HOMEBOUND owner-only Tenant & Rent details. Uses existing payment/tenancy actions. -->
+<div id="hbTenantRentModal" class="hb-tenant-modal" role="dialog" aria-modal="true"
+     aria-labelledby="hbTenantRentTitle" aria-describedby="hbTenantRentSubtitle" hidden>
+  <div class="hb-tenant-modal-frame" role="document">
+    <header class="hb-tenant-modal-header">
+      <div class="hb-tenant-modal-heading">
+        <div class="hb-tenant-modal-eyebrow"><i class="fa-solid fa-file-invoice-dollar" aria-hidden="true"></i> TENANT & RENT MANAGEMENT</div>
+        <h2 id="hbTenantRentTitle">Tenant details</h2>
+        <p id="hbTenantRentSubtitle"></p>
+      </div>
+      <button type="button" class="hb-tenant-modal-close" onclick="closeTenantRentDetails()"
+              title="Close tenant details" aria-label="Close tenant details">
+        <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+      </button>
+    </header>
+    <div id="hbTenantRentDetails" class="hb-tenant-modal-body" tabindex="-1" aria-live="polite"></div>
+    <footer class="hb-tenant-modal-footer">
+      <span><i class="fa-solid fa-circle-info" aria-hidden="true"></i> Rent monitoring only — payment collection is handled outside HOMEBOUND.</span>
+
+    </footer>
+  </div>
+</div>
+
 <!-- HOMEBOUND site-native confirmation: replaces browser window.confirm popups. -->
 <div id="hbConfirmOverlay" hidden role="presentation">
   <div id="hbConfirmPanel" role="alertdialog" aria-modal="true" aria-labelledby="hbConfirmTitle"
@@ -1219,10 +1761,12 @@
 <script src="js/config.js"></script>
 <script src="js/demo-data.js"></script>
 <script src="js/supabase-service.js"></script>
+<script src="js/homebound-qr.js"></script>
 <script src="js/app.js"></script>
 <script src="js/homebound-extras.js"></script>
 <script src="js/homebound-calendar.js"></script>
 <script src="js/owner-overview-preferences.js"></script>
+<script src="js/homebound-analytics-preferences.js"></script>
 
 </body>
 </html>
