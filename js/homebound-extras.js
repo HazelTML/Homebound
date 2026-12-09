@@ -1092,7 +1092,11 @@ function renderHomeboundForecast() {
     const nextLabel=nextDate.toLocaleString('en-PH',{month:'short',year:'numeric'});
     const nextLast=`${nextKey}-${String(new Date(nextDate.getFullYear(),nextDate.getMonth()+1,0).getDate()).padStart(2,'0')}`;
     const nextFirst=`${nextKey}-01`;
-    const payments=getPaymentViewRecords();
+    // Match the Paid/Unpaid property chart: All Data includes rent history for
+    // Current Tenants only; archive and ended tenancies are never mixed in.
+    const currentTenantIds=homeboundAnalyticsCurrentTenantIds();
+    const payments=getPaymentViewRecords().filter(p=>period.mode!=='all'||
+        currentTenantIds.has(String(p.tenantId)));
     // Recorded dues: actual installment records for the selected month(s),
     // regardless of whether the landlord has marked them paid.
     const monthly=period.months.map(m=>{
@@ -1102,7 +1106,9 @@ function renderHomeboundForecast() {
     });
     const recorded=monthly.reduce((sum,r)=>sum+r.amount,0);
     // Future estimate only for tenancies still expected to be active next month.
-    const eligible=tenantRecords.filter(t=>t.status==='Active' && t.start_date && t.start_date<=nextLast &&
+    const eligible=tenantRecords.filter(t=>t.status==='Active' &&
+        (period.mode!=='all'||currentTenantIds.has(String(t.id))) &&
+        t.start_date && t.start_date<=nextLast &&
         (!t.planned_end_date||t.planned_end_date>=nextFirst));
     const projected=eligible.reduce((n,t)=>n+Math.max(0,Number(t.monthly_rent)||0),0);
     const nextRecorded=payments.filter(p=>String(p.dueDate||'').slice(0,7)===nextKey);

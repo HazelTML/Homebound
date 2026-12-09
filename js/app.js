@@ -4196,6 +4196,15 @@ function analyticsAdvice(title,detail) {
     return `<div class="p-3 border border-slate-200 rounded-lg bg-slate-50"><strong class="block text-slate-900 mb-1">${escHtml(title)}</strong><p class="text-slate-600">${escHtml(detail)}</p></div>`;
 }
 // Month filters are shared by the owner analytics charts and their detail tables.
+// Analytics' All Data rent totals follow the landlord's Current Tenants view.
+// Archiving an active tenant hides it from Current Tenants without deleting rent
+// history; ended and archived tenancies are not counted in this view.
+function homeboundAnalyticsCurrentTenantIds() {
+    return new Set(tenantRecords
+        .filter(t => t.status === 'Active' && !hbTenantIsArchived(t))
+        .map(t => String(t.id)));
+}
+
 function homeboundAnalyticsMonths() {
     const control = document.getElementById('analyticsPeriodFilter');
     const mode = control?.value || 'all';
@@ -4210,15 +4219,21 @@ function homeboundAnalyticsMonths() {
     if(fromInput && !fromInput.value) fromInput.value=defaultStart;
     if(toInput && !toInput.value) toInput.value=today;
     const monthPattern=/^\d{4}-(0[1-9]|1[0-2])$/;
+    const currentTenantIds = homeboundAnalyticsCurrentTenantIds();
     const recordedDates = [
         ...ownerConversations.map(c=>c.created_at||c.createdAt||c.updated_at||c.updatedAt),
         ...getOwnerHoldList().map(h=>h.created_at||h.timestamp||h.visit_date||h.visitDate),
-        ...tenantRecords.map(t=>t.start_date),
-        ...rentRecords.map(r=>r.due_date)
+        ...tenantRecords.filter(t=>currentTenantIds.has(String(t.id))).map(t=>t.start_date),
+        ...rentRecords.filter(r=>currentTenantIds.has(String(r.tenancy_id))).map(r=>r.due_date)
     ].map(d=>String(d||'').slice(0,7)).filter(k=>monthPattern.test(k));
-    const earliest=recordedDates.length ? [recordedDates.sort()[0], today].sort()[0] : defaultStart;
+    // "All data" includes every recorded due, including installments dated after
+    // the current month. Otherwise a tenant marked Paid for a future due date is
+    // visible in Tenants & Rent but incorrectly omitted from the Analytics totals.
+    const sortedRecordedMonths=recordedDates.sort();
+    const earliest=sortedRecordedMonths.length ? [sortedRecordedMonths[0],today].sort()[0] : defaultStart;
+    const latest=sortedRecordedMonths.length ? [sortedRecordedMonths.at(-1),today].sort().at(-1) : today;
     let start=mode==='monthly'?today:mode==='range'?fromInput?.value:earliest;
-    let end=mode==='monthly'?today:mode==='range'?toInput?.value:today;
+    let end=mode==='monthly'?today:mode==='range'?toInput?.value:latest;
     if(!monthPattern.test(start||'')||!monthPattern.test(end||'')||start>end){
         document.getElementById('analyticsDateError')?.classList.remove('hidden');
         return {months:[],start:null,end:null,mode,valid:false};
@@ -4568,7 +4583,12 @@ function renderAnalytics() {
     const datedHolds=holds.filter(h=>inPeriod(h.created_at||h.timestamp||h.visit_date||h.visitDate));
     const inquirySeries=period.months.map(m=>datedChats.filter(c=>
         hbAnalyticsMonthOf(c.created_at||c.createdAt||c.updated_at||c.updatedAt)===m.key).length);
-    const due=payments.filter(p=>inPeriod(p.dueDate));
+    // All Data means the full recorded paid/unpaid history of CURRENT active
+    // tenancies only, including older/future due months. Ended and manually
+    // archived tenancies remain in Archive, not in these All Data rent totals.
+    const currentTenantIds=homeboundAnalyticsCurrentTenantIds();
+    const due=payments.filter(p=>inPeriod(p.dueDate) &&
+        (period.mode!=='all'||currentTenantIds.has(String(p.tenantId))));
     const paid=due.filter(p=>Boolean(p.paidAt));
     const unpaid=due.filter(p=>!p.paidAt);
     const paidTotal=paid.reduce((n,p)=>n+Number(p.amount||0),0);

@@ -198,19 +198,10 @@ const HomeboundStore = (() => {
         return data || [];
     }
     async function ownerMessages(conversationId) {
-        const all = [];
-        const pageSize = 200;
-        for (let offset = 0; ; offset += pageSize) {
-            const { data, error } = await getClient().from('chat_messages').select('*')
-                .eq('conversation_id', conversationId)
-                .order('created_at', { ascending: true }).order('id', { ascending: true })
-                .range(offset, offset + pageSize - 1);
-            if (error) throw error;
-            const batch = data || [];
-            all.push(...batch);
-            if (batch.length < pageSize) break;
-        }
-        return all;
+        const { data, error } = await getClient().from('chat_messages').select('*')
+            .eq('conversation_id', conversationId).order('created_at', { ascending: true }).limit(200);
+        if (error) throw error;
+        return data || [];
     }
     async function ownerReply(conversationId, text) {
         const { error } = await getClient().from('chat_messages').insert({
@@ -219,11 +210,25 @@ const HomeboundStore = (() => {
         if (error) throw error;
     }
     // Owner-only tenant assignments; all writes use checked PostgreSQL RPCs.
+    // Retrieve ALL owner-visible rows: the Supabase API can limit single queries
+    // to 1,000 results, which would silently omit older rent history in Analytics.
+    async function listAllOwnerRows(table, orderColumn) {
+        const pageSize = 500;
+        const rows = [];
+        for (let start = 0; ; start += pageSize) {
+            const { data, error } = await getClient().from(table).select('*')
+                .order(orderColumn, { ascending: false })
+                .order('id', { ascending: false })
+                .range(start, start + pageSize - 1);
+            if (error) throw error;
+            const page = data || [];
+            rows.push(...page);
+            if (page.length < pageSize) break;
+        }
+        return rows;
+    }
     async function listTenancies() {
-        const { data, error } = await getClient().from('tenancies').select('*')
-            .order('created_at', { ascending: false });
-        if (error) throw error;
-        return data || [];
+        return listAllOwnerRows('tenancies', 'created_at');
     }
     async function assignTenant(payload) {
         return callRpc('homebound_assign_bed_with_moveout', {
@@ -242,10 +247,7 @@ const HomeboundStore = (() => {
     const endTenancy = id => callRpc('homebound_end_tenancy', { p_tenancy_id: id });
     const syncRentPayments = () => callRpc('homebound_sync_payments', {});
     async function listRentPayments() {
-        const { data, error } = await getClient().from('rent_payments').select('*')
-            .order('due_date', { ascending: false });
-        if (error) throw error;
-        return data || [];
+        return listAllOwnerRows('rent_payments', 'due_date');
     }
     const setRentPaid = (id, paid) => callRpc('homebound_mark_payment', {
         p_payment_id: id, p_paid: paid
